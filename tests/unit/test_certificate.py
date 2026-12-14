@@ -74,6 +74,13 @@ class FakeNode:
         self.gate = challenge.Gate(self.certificate, secret)
 
 
+class Finder(unittest.TestCase):
+    def test_listed_nodes_replace_the_lookup(self):
+        self.assertEqual(cluster.finder(("192.0.2.1", "192.0.2.2"))(DOMAIN),
+                         ["192.0.2.1", "192.0.2.2"])
+        self.assertIs(cluster.finder(()), cluster.peer_addresses)
+
+
 class Network:
     def __init__(self, test, **nodes):
         self.nodes = {}

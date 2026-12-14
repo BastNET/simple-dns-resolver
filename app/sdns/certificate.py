@@ -172,7 +172,8 @@ def main():
     log.expendable()
     config = load(os.environ)
     certificate = Certificate(config.tls_domain, config.acme_server, STATE_DIR)
-    peers = cluster.Peers(config.tls_domain, config.cluster_secret)
+    peers = cluster.Peers(config.tls_domain, config.cluster_secret,
+                          cluster.finder(config.cluster_peers))
 
     def issue():
         time.sleep(2)  # let the other nodes open port 80

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .blocklist_names import normalise
 from .certificate import LETS_ENCRYPT, STAGING
+from .cluster import MAX_PEERS
 
 # Accepted spellings of settings that are fixed on purpose.  Setting one of
 # them to anything else only produces a warning.
@@ -31,6 +32,7 @@ class Config:
     tls_domain: str = ""      # empty: plain DNS only
     acme_server: str = LETS_ENCRYPT
     cluster_secret: str = ""  # shared by the nodes of tls_domain
+    cluster_peers: tuple = () # their addresses; empty: what tls_domain resolves to
     warnings: tuple = ()
     allow_hosts: tuple = ()  # ((name, IPv6 prefix length), ...)
 
@@ -135,6 +137,21 @@ def parse_secret(value):
     return value
 
 
+def parse_peers(value):
+    """Addresses of the nodes, for a name that does not answer with all of them."""
+    found = []
+    for item in value.replace(",", " ").split():
+        try:
+            address = str(ipaddress.ip_address(item))
+        except ValueError:
+            raise ConfigError(f"CLUSTER_PEERS: not an IP address: {item!r}") from None
+        if address not in found:
+            found.append(address)
+    if len(found) > MAX_PEERS:
+        raise ConfigError(f"CLUSTER_PEERS: at most {MAX_PEERS} addresses")
+    return tuple(found)
+
+
 def load(env):
     def get(name, default):
         return env.get(name, "").strip() or default
@@ -170,6 +187,10 @@ def load(env):
     workers = get("WORKERS", "auto").lower()
     day = get("AUTO_UPDATE_DAY", "")
     stats = get("STATS_INTERVAL", "5m")
+    cluster_secret = parse_secret(env.get("CLUSTER_SECRET", ""))
+    cluster_peers = parse_peers(env.get("CLUSTER_PEERS", ""))
+    if cluster_peers and not cluster_secret:
+        raise ConfigError("CLUSTER_PEERS needs CLUSTER_SECRET, the same on every node")
     return Config(
         allow_v4=allow_v4,
         allow_v6=allow_v6,
@@ -183,7 +204,8 @@ def load(env):
         update_day=parse_int("AUTO_UPDATE_DAY", day, 1, 28) if day else None,
         tls_domain=parse_domain(env.get("TLS_DOMAIN", "")),
         acme_server=parse_acme_server(env.get("ACME_SERVER", "")),
-        cluster_secret=parse_secret(env.get("CLUSTER_SECRET", "")),
+        cluster_secret=cluster_secret,
+        cluster_peers=cluster_peers,
         warnings=tuple(warnings),
         allow_hosts=hosts,
     )

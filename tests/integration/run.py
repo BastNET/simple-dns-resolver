@@ -790,10 +790,21 @@ def t28_certificates_are_issued_shared_and_guarded():
         assert "tls: took the certificate" in logs(nodes[1]), logs(nodes[1])
         expect(served(RES_B), first, "copied certificate")
 
-        # One node alone, without a secret.
+        # A name that answers one node only, as answers by location do.  The first
+        # node cannot ask for a certificate itself, so the second one does, and
+        # the authority's checks arrive at the first.
         remove(*nodes)
         lab.write("bench.zone", base + f"tls 5 A {RES4}\n")
         docker("restart", "sdns-it-auth")
+        listed = {"CLUSTER_PEERS": f"{RES4},{RES_B}"}
+        tls_node(nodes[0], RES4, source, ACME_SERVER="https://pebble:9/dir", **listed)
+        tls_node(nodes[1], RES_B, source, **listed)
+        wait_log(nodes[1], "tls: DoT on port 853", timeout=300)
+        assert "tls: new certificate for" in logs(nodes[1]), logs(nodes[1])
+        assert "passed on a certificate check" in logs(nodes[0]), logs(nodes[0])
+
+        # One node alone, without a secret.
+        remove(*nodes)
         tls_node(nodes[0], RES4, source, CLUSTER_SECRET="", MAX_QPS="20")
         wait_log(nodes[0], "tls: DoT on port 853", timeout=300)
         out = lab.run("a", "sh", "-c", "echo 'n1.bench.test A' > /tmp/q && dnsperf -s "

@@ -92,6 +92,21 @@ both.  Setting `TLS_DOMAIN` accepts the authority's terms of service.
 **Needed:** every address of the name (A and AAAA) is a node, and ports 80, 443
 and 853 reach it.
 
+### Answers by location (GeoDNS)
+
+Nodes find each other by looking up the name.  If your DNS answers it by
+location or leaves out nodes that are down, a node sees only some of the others,
+so list them all, the same on every node:
+
+```sh
+CLUSTER_PEERS=192.0.2.10,198.51.100.20,203.0.113.30
+CLUSTER_SECRET=<the same on every node>
+```
+
+A node may be in its own list.  For health checks: DoH speaks only HTTP/2, and
+`/dns-query?dns=AAABAAABAAAAAAAAB2V4YW1wbGUDY29tAAABAAE` answers 200 while the
+resolver works, while `/` answers 404.
+
 ### Port 80
 
 It hangs up on everyone without a reply, except while a certificate is being

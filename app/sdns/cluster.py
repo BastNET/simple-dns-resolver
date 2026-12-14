@@ -1,6 +1,6 @@
 """Messages between the nodes that share a certificate name.
 
-The nodes are the addresses the name resolves to.  Everything they send each
+The nodes are those in CLUSTER_PEERS, or else the addresses the name resolves to.  Everything they send each
 other is encrypted and authenticated with CLUSTER_SECRET, so it can cross the
 internet on port 80: a stranger can neither read an answer, which holds the
 private key, nor make a request.
@@ -68,6 +68,13 @@ def post(address, host, path, body=b"", port=80):
         return None
     finally:
         connection.close()
+
+
+def finder(listed):
+    """How to find the nodes of a name: those listed, if any are."""
+    if listed:
+        return lambda domain: list(listed)
+    return peer_addresses
 
 
 class Peers:

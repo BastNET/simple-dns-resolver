@@ -75,7 +75,7 @@ class ExampleFile(unittest.TestCase):
             # As docker compose reads it: the comment dropped, "" meaning empty.
             env = {name: value.strip('"') for name, value in re.findall(
                 r'^([A-Z0-9_]+)=(""|[^\s#"]+)(?:\s+#.*)?$', handle.read(), re.M)}
-        self.assertEqual(len(env), 12, "a setting line compose would misread")
+        self.assertEqual(len(env), 13, "a setting line compose would misread")
         self.assertIn("ALLOW", env)
         self.assertEqual(config.load(env), load({"ALLOW": ""}))
 
@@ -143,6 +143,24 @@ class Render(unittest.TestCase):
                      "auto-trust-anchor-file:", "serve-expired: yes"):
             self.assertIn(line, text)
 
+
+class ClusterPeers(unittest.TestCase):
+    def load(self, peers, secret="c0ffee" * 8):
+        return config.load({"ALLOW": "", "CLUSTER_PEERS": peers, "CLUSTER_SECRET": secret})
+
+    def test_addresses(self):
+        self.assertEqual(self.load("").cluster_peers, ())
+        self.assertEqual(
+            self.load("192.0.2.1, 2001:DB8::1,192.0.2.1 198.51.100.2").cluster_peers,
+            ("192.0.2.1", "2001:db8::1", "198.51.100.2"))
+
+    def test_refused(self):
+        many = ",".join(f"192.0.2.{n}" for n in range(1, 18))
+        for peers in ("node1.example.com", "192.0.2.0/24", many):
+            with self.subTest(peers), self.assertRaisesRegex(config.ConfigError, "CLUSTER_PEERS"):
+                self.load(peers)
+        with self.assertRaisesRegex(config.ConfigError, "CLUSTER_SECRET"):
+            self.load("192.0.2.1", secret="")
 
 if __name__ == "__main__":
     unittest.main()

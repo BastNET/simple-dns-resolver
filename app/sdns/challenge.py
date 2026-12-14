@@ -4,7 +4,7 @@ It gives no reply at all, only a hang up, unless a certificate is being issued
 or the request was made with CLUSTER_SECRET.
 
 With several nodes behind one name, the authority may check any of them.  A node
-that does not hold the wanted token asks the other addresses of the name and
+that does not hold the wanted token asks the other nodes and
 passes their answer on.
 
 Run as its own process: it binds the port as root, then becomes "unbound".
@@ -229,7 +229,8 @@ def main():
         sys.exit(1)
     drop_privileges()
     certificate = Certificate(config.tls_domain, config.acme_server, STATE_DIR)
-    Server(sock, Gate(certificate, config.cluster_secret)).serve_forever()
+    gate = Gate(certificate, config.cluster_secret, cluster.finder(config.cluster_peers))
+    Server(sock, gate).serve_forever()
 
 
 if __name__ == "__main__":
