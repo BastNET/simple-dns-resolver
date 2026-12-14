@@ -3,11 +3,13 @@
 import os
 import random
 import pwd
+import resource
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 from . import (blocklist, certificate, dynamic, health, log, merge, pkgupdate, resources,
@@ -18,6 +20,7 @@ BLOCKLIST_DIR = f"{unboundconf.STATE_DIR}/blocklist"
 ROOT_KEY_SOURCE = "/usr/share/dns/root.key"
 
 HEALTH_EVERY = 60
+OPEN_FILES = 65536
 UPDATE_CHECK_EVERY = 3600
 UPDATE_RETRY_AFTER = 6 * 3600
 BLOCKLIST_RETRY_AFTER = 300
@@ -43,12 +46,28 @@ def ipv6_available():
     return True, True
 
 
+def raise_open_files(wanted=OPEN_FILES):
+    """Docker often starts a container with 1024, too few for Unbound's sockets.
+
+    Raising as far as the hard limit needs no privilege; children inherit it.
+    """
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY:
+        wanted = min(wanted, hard)
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+        except (OSError, ValueError) as exc:
+            log.warn(f"resources: could not raise the open file limit from {soft}: {exc}")
+
+
 class Supervisor:
     def __init__(self, config):
         self.config = config
         self.blocking = bool(config.blocklist_urls)
         self.unbound = None
         self.job = None          # (name, Popen, deadline)
+        self.unbound_log = None  # the thread passing on Unbound's messages
         self.stopping = False
         self.requested = set()
         self.healthy = None
@@ -210,10 +229,19 @@ class Supervisor:
         log.info(f"unbound: starting version {version}")
         self.unbound = subprocess.Popen(
             ["unbound", "-d", "-c", unboundconf.CONF_PATH],
-            env={**os.environ, "MALLOC_ARENA_MAX": "2"})
+            env={**os.environ, "MALLOC_ARENA_MAX": "2"}, stderr=subprocess.PIPE)
+        self.unbound_log = threading.Thread(
+            target=log.relay, args=(self.unbound.stderr, "unbound"), daemon=True)
+        self.unbound_log.start()
+
+    def finish_unbound_log(self):
+        """Wait for the last lines of an Unbound that has exited."""
+        if self.unbound_log:
+            self.unbound_log.join(timeout=5)
 
     def stop_unbound(self):
         if not self.unbound or self.unbound.poll() is not None:
+            self.finish_unbound_log()
             return
         self.unbound.terminate()
         try:
@@ -222,6 +250,7 @@ class Supervisor:
             log.warn("unbound: did not stop in time, killing it")
             self.unbound.kill()
             self.unbound.wait()
+        self.finish_unbound_log()
 
     def control(self, *command):
         try:
@@ -449,6 +478,7 @@ class Supervisor:
             self.stopping = True
 
     def run(self):
+        raise_open_files()
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGUSR1):
             signal.signal(number, self.on_signal)
         for warning in self.config.warnings:
@@ -483,6 +513,7 @@ class Supervisor:
         status = 0
         while not self.stopping:
             if self.unbound.poll() is not None:
+                self.finish_unbound_log()  # its reason comes first
                 log.error(f"unbound: exited unexpectedly with status {self.unbound.returncode}")
                 status = 1
                 break

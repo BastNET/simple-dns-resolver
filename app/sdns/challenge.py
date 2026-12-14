@@ -31,6 +31,7 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 PEER_HEADER = "X-Sdns-Peer"     # on a passed on request, so it is passed on once
 MAX_REQUESTS = 32
 OPEN_FOR = 600                  # seconds, if nobody says "close"
+MISMATCH_EVERY = 600            # seconds between warnings about a wrong secret
 
 
 def is_key_authorization(token, text):
@@ -60,6 +61,7 @@ class Gate:
         self.box = cluster.Box(secret, certificate.domain) if secret else None
         self.addresses, self.ask, self.clock = addresses, ask, clock
         self.opened = {}        # who asked -> until when
+        self.next_mismatch = 0  # not before this: anyone can send rubbish
 
     def is_open(self):
         now = self.clock()
@@ -100,9 +102,13 @@ class Gate:
                     return text
         return None
 
-    def message(self, data):
+    def message(self, data, source="another node"):
         """The sealed reply to another node's sealed request, or None."""
         request = self.box.open(data, cluster.REQUEST) if self.box else None
+        if request is None and self.box and self.clock() >= self.next_mismatch:
+            self.next_mismatch = self.clock() + MISMATCH_EVERY
+            log.warn(f"tls: ignored a message from {source} that does not match "
+                     "CLUSTER_SECRET; do all nodes have the same one?")
         if not isinstance(request, dict) or not all(
                 isinstance(request.get(key), kind)
                 for key, kind in (("op", str), ("id", str), ("nonce", str), ("time", int))):
@@ -121,6 +127,9 @@ class Gate:
             pair = self.certificate.read()
             if pair:
                 reply["chain"], reply["key"] = pair
+                if request.get("have") != self.certificate.digest():
+                    log.info(f"tls: sent the certificate for {self.certificate.domain} "
+                             f"to {source}")
         else:
             return None
         return self.box.seal(reply, cluster.REPLY)
@@ -183,7 +192,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != cluster.PATH or not length.isdigit() or int(length) > 4096:
             self.reply(None)
             return
-        self.reply(gate.message(self.rfile.read(int(length))))
+        source = self.client_address[0].removeprefix("::ffff:")
+        self.reply(gate.message(self.rfile.read(int(length)), source))
 
     def send_error(self, code, message=None, explain=None):
         self.close_connection = True  # strangers learn nothing, not even an error

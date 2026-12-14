@@ -105,7 +105,9 @@ def upgrade():
 
 def _run(command):
     env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
-    subprocess.run(command, check=True, env=env, stdin=subprocess.DEVNULL)
+    status = log.run(command, "apt", env=env, stdin=subprocess.DEVNULL)
+    if status:
+        raise subprocess.CalledProcessError(status, command)
 
 
 def update(directory=STATE_DIR):

@@ -77,7 +77,7 @@ class Peers:
         self.addresses, self.send, self.clock = addresses, send, clock
         self.id = secrets.token_hex(8)
 
-    def _ask(self, operation):
+    def _ask(self, operation, **extra):
         """[(address, reply)] from every node that answers."""
         if not self.box:
             return []
@@ -85,7 +85,7 @@ class Peers:
         if not addresses:
             return []
         message = {"op": operation, "id": self.id, "time": int(self.clock()),
-                   "nonce": secrets.token_hex(8)}
+                   "nonce": secrets.token_hex(8), **extra}
         sealed = self.box.seal(message, REQUEST)
 
         def ask(address):
@@ -99,9 +99,13 @@ class Peers:
         with ThreadPoolExecutor(len(addresses)) as pool:
             return [found for found in pool.map(ask, addresses) if found]
 
-    def fetch(self):
-        """What each node holds.  This node answers too; its copy is nothing new."""
-        return self._ask("get")
+    def fetch(self, have=None):
+        """What each node holds.  This node answers too; its copy is nothing new.
+
+        have is the digest of the certificate this node serves already, so that
+        nobody reports sending what was there before.
+        """
+        return self._ask("get", have=have)
 
     def open(self):
         """Open port 80 here and on every other node."""

@@ -11,7 +11,6 @@ the state volume, if there is one.
 import datetime
 import hashlib
 import os
-import subprocess
 import sys
 import time
 
@@ -131,7 +130,7 @@ def run(certificate, peers, issue):
     # certbot's own copy may be newer, if the last run stopped half way.
     offers = [certificate.read_issued()]
     busy = False
-    answers = peers.fetch()
+    answers = peers.fetch(certificate.digest())
     for address, answer in answers:
         busy = busy or answer.get("busy", False)
         offers.append((answer.get("chain") or "", answer.get("key") or ""))
@@ -177,7 +176,7 @@ def main():
 
     def issue():
         time.sleep(2)  # let the other nodes open port 80
-        return subprocess.run(certificate.command(), check=False).returncode == 0
+        return log.run(certificate.command(), "certbot") == 0
 
     sys.exit(run(certificate, peers, issue))
 

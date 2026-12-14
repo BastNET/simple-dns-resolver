@@ -103,7 +103,9 @@ does.  A port scanner still sees the port as open.
 
 A node that needs a certificate first asks the other nodes and copies theirs;
 only if none has a good one does it ask Let's Encrypt.  New nodes, also ones
-without a volume, therefore cost nothing against Let's Encrypt's limits.
+without a volume, therefore cost nothing against Let's Encrypt's limits.  Both
+ends log it: `sent the certificate ... to` on one, `took the certificate` on the
+other.  A node with a different `CLUSTER_SECRET` is warned about.
 
 * The certificate and private key travel over port 80 **encrypted and
   authenticated** with `CLUSTER_SECRET`.  Whoever has the secret can fetch the
@@ -219,8 +221,8 @@ The table is advice, not a limit.  A bigger list is **loaded anyway**, with a
 warning in the log, and the caches shrink to 16 MB.  That works
 on a host with memory or swap to spare.  Where neither is left, the kernel kills
 the resolver, and it is killed again at each restart until the lists are made
-smaller.  A container memory limit with no swap (`memswap_limit` equal to
-`mem_limit`, as in the Compose files here) rules out swap.  Cache sizes are set at startup, so
+smaller.  A container memory limit with no swap (`--memory-swap` equal to
+`--memory`) rules out swap.  Cache sizes are set at startup, so
 restart after switching to much bigger lists.
 
 ## Memory and CPU
@@ -247,6 +249,10 @@ resolver.
 
 The supported minimum is 512 MB.  Threads default to the CPUs available (cpuset
 and CPU quota respected), at most 16 and at most one per 128 MB.
+
+Docker often starts a container with only 1024 open files, which every lookup in
+progress counts against.  The resolver raises its own limit to 65536, or to the
+hard limit where that is lower.
 
 ## Package updates
 
@@ -299,6 +305,17 @@ docker compose pull && docker compose up -d
 with `image:` in `docker-compose.yml` set to the published name and `build:`
 removed.  To be able to go back, note the digest you are running (`docker images
 --digests`) and set `image: name@sha256:...`.
+
+## Logs
+
+Every line in `docker logs` has one form, whichever program wrote it:
+
+```
+2026-12-14T15:02:16+0000 [unbound] INFO start of service (unbound 1.26.3).
+```
+
+Time, program (`sdns`, `unbound`, `apt` or `certbot`), level (`INFO`, `WARN`,
+`ERROR`, `DEBUG`), message.
 
 ## Statistics
 

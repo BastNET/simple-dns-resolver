@@ -1,10 +1,23 @@
+"""Every line the container logs: time, [program], level, message."""
+
+import re
+import subprocess
 import sys
 import time
 
+# "Dec 14 15:02:16 unbound[11:0] notice: init module 0: respip"
+_UNBOUND = re.compile(r"^(?:.*? )?unbound\[\d+:[0-9a-f]+\] "
+                      r"(fatal error|error|warning|notice|info|debug): (.*)$")
+_LEVELS = {"fatal error": "ERROR", "error": "ERROR", "warning": "WARN",
+           "notice": "INFO", "info": "INFO", "debug": "DEBUG"}
 
-def _emit(level, msg):
+
+def _emit(level, msg, tag="sdns"):
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    print(f"{stamp} [sdns] {level} {msg}", file=sys.stderr, flush=True)
+    for line in str(msg).splitlines() or [""]:
+        # One write, so that lines from two threads do not run together.
+        sys.stderr.write(f"{stamp} [{tag}] {level} {line}\n")
+    sys.stderr.flush()
 
 
 def info(msg):
@@ -17,6 +30,27 @@ def warn(msg):
 
 def error(msg):
     _emit("ERROR", msg)
+
+
+def relay(stream, tag):
+    """Log another program's output, a line at a time, until it closes."""
+    for raw in stream:
+        line = raw.decode("utf-8", "replace").rstrip()
+        if not line:
+            continue
+        match = _UNBOUND.match(line)
+        if match:
+            _emit(_LEVELS[match[1]], match[2], "unbound")
+        else:
+            _emit("INFO", line, tag)
+
+
+def run(command, tag, **options):
+    """Run a command with its output logged under tag; return its exit status."""
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          **options) as process:
+        relay(process.stdout, tag)
+    return process.returncode
 
 
 def expendable():

@@ -48,7 +48,11 @@ def zone(*names):
 
 @test
 def t01_default_public_resolver():
-    lab.resolver()
+    # Start as Docker often does, with 1024 open files.
+    lab.resolver(extra=("--ulimit", "nofile=1024:524288"))
+    limits = docker("exec", RES, "sh", "-c", 'cat /proc/$(pidof unbound)/limits').stdout
+    expect(re.search(r"Max open files\s+(\d+)", limits)[1], "65536", "unbound's open file limit")
+    assert "ulimit" not in logs(RES), "unbound ran short of open files\n" + logs(RES)
     for client, server in (("a", RES4), ("b", RES4), ("a", RES6), ("b", RES6)):
         expect(answers(client, server), "NOERROR", f"{client} via {server}")
     assert "rpz:" not in conf()
@@ -57,7 +61,9 @@ def t01_default_public_resolver():
                  "IPv4 allow 0.0.0.0/0", "IPv6 allow ::/0", "200 queries/s with a valid DNS cookie, 100 without",
                  "config: unbound-checkconf: no errors"):
         assert text in log, text
-    assert "warning:" not in log, "unbound warnings at startup"
+    assert "[unbound] WARN" not in log, "unbound warnings at startup"
+    assert "[unbound] INFO start of service" in log, "unbound messages in the common format"
+    assert " unbound[" not in log, "an unbound line in its own format"
     ps = docker("top", RES, "-o", "pid,user,comm").stdout
     users = [line.split()[1] for line in ps.splitlines()[1:] if line.split()[2] == "unbound"]
     assert users and "root" not in users, ps
@@ -713,6 +719,7 @@ def t28_certificates_are_issued_shared_and_guarded():
         both = logs(nodes[0]) + logs(nodes[1])
         expect(both.count("tls: new certificate for"), 1, "requests to the authority\n" + both)
         expect(both.count("tls: took the certificate"), 1, "copies between nodes\n" + both)
+        assert "tls: sent the certificate" in both, "the sending node says so\n" + both
         assert "PRIVATE KEY" not in both and "c0ffee" not in both, "a secret in the log"
         first = served(RES4)
         assert first and served(RES_B) == first, "the nodes serve different certificates"

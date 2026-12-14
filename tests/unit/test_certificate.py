@@ -8,6 +8,7 @@ import datetime
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import context  # noqa: F401
 from sdns import certificate, challenge, cluster, config
@@ -195,6 +196,29 @@ class Messages(unittest.TestCase):
                      self.request(op="delete")):
             self.assertIsNone(self.node.gate.message(data))
         self.assertIsNone(challenge.Gate(self.node.certificate, "").message(self.request()))
+
+    def test_sending_the_certificate_is_logged(self):
+        with mock.patch.object(challenge.log, "info") as info:
+            self.node.gate.message(self.request(), "192.0.2.7")
+            self.assertEqual(info.call_args.args[0],
+                             f"tls: sent the certificate for {DOMAIN} to 192.0.2.7")
+            info.reset_mock()
+            # Nothing to report to a node that holds the same one, such as itself.
+            self.node.gate.message(self.request(have=self.node.certificate.digest()))
+            info.assert_not_called()
+
+    def test_a_wrong_secret_is_warned_about_but_not_endlessly(self):
+        now = [float(int(self.node.gate.clock()))]
+        self.node.gate.clock = lambda: now[0]
+        stranger = self.request(box=cluster.Box("f" * 64, DOMAIN))
+        with mock.patch.object(challenge.log, "warn") as warn:
+            for _ in range(5):
+                self.assertIsNone(self.node.gate.message(stranger, "192.0.2.7"))
+            self.assertEqual(warn.call_count, 1)
+            self.assertIn("192.0.2.7", warn.call_args.args[0])
+            now[0] += challenge.MISMATCH_EVERY
+            self.node.gate.message(stranger, "192.0.2.7")
+            self.assertEqual(warn.call_count, 2)
 
     def test_a_replayed_reply_is_ignored(self):
         captured = []
