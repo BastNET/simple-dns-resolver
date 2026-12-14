@@ -13,6 +13,10 @@ services:
     ports:
       - "53:53/udp"
       - "53:53/tcp"
+      # Only needed with TLS_DOMAIN set.
+      - "80:80/tcp"
+      - "443:443/tcp"
+      - "853:853/tcp"
     networks: [dns]
 
 networks:

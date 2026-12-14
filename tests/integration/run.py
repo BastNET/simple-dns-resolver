@@ -5,14 +5,18 @@ Needs IPv4 internet access from containers for the DNSSEC and health checks.
 """
 
 import datetime
+import io
+import json
 import os
 import re
+import subprocess
+import tarfile
 import sys
 import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from lib import (A4, A6, AUTH4, B4, B6, CAPS, CLIENT_IMAGE, IMAGE, RES4, RES6, ROOT, Lab, docker, logs,  # noqa: E402
+from lib import (DOCKER, A4, A6, AUTH4, B4, B6, CAPS, CLIENT_IMAGE, IMAGE, RES4, RES6, ROOT, Lab, docker, logs,  # noqa: E402
                  remove, running, wait_for, wait_log)
 
 lab = Lab()
@@ -623,6 +627,144 @@ stub-zone:
         for container in ("sdns-it-auth", "sdns-it-b"):
             docker("network", "disconnect", network, container, check=False)
         docker("network", "rm", network, check=False)
+
+
+PEBBLE_IMAGE = "ghcr.io/letsencrypt/pebble:latest"
+TLS_NAME, PEBBLE, RES_B = "tls.bench.test", "172.31.53.5", "172.31.53.101"
+CERT_OF = r"""
+import hashlib, socket, ssl, sys
+context = ssl._create_unverified_context()
+with socket.create_connection((sys.argv[1], 853), 5) as raw:
+    with context.wrap_socket(raw, server_hostname=sys.argv[2]) as tls:
+        print(hashlib.sha256(tls.getpeercert(True)).hexdigest())
+"""
+STRANGER = r"""
+import http.client, sys
+for method, path in (("GET", "/"), ("GET", "/.well-known/acme-challenge/abc"),
+                     ("POST", "/.well-known/sdns"), ("POST", "/local/open")):
+    connection = http.client.HTTPConnection(sys.argv[1], 80, timeout=5)
+    try:
+        connection.request(method, path, body=b"x" * 64 if method == "POST" else None)
+        print("REPLY", method, path, connection.getresponse().status)
+    except (http.client.RemoteDisconnected, ConnectionResetError):
+        print("silent")
+"""
+
+
+def certificate_authority():
+    """Pebble, Let's Encrypt's test server, checking on port 80 like the real one.
+
+    Returns the directory holding the root that signs its own HTTPS certificate.
+    """
+    source = os.path.join(lab.dir, "pebble")
+    os.makedirs(source, exist_ok=True)
+    remove("sdns-it-pebble")
+    docker("create", "--name", "sdns-it-pebble", PEBBLE_IMAGE)
+    archive = subprocess.run([*DOCKER, "cp", "sdns-it-pebble:/test/certs/pebble.minica.pem", "-"],
+                             capture_output=True, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        root = tar.extractfile("pebble.minica.pem").read().decode()
+    lab.write("pebble/root.pem", root)
+    lab.write("pebble/pebble.json", json.dumps({"pebble": {
+        "listenAddress": "0.0.0.0:14000", "managementListenAddress": "0.0.0.0:15000",
+        "certificate": "test/certs/localhost/cert.pem",
+        "privateKey": "test/certs/localhost/key.pem", "httpPort": 80, "tlsPort": 5001}}))
+    remove("sdns-it-pebble")
+    docker("run", "-d", "--name", "sdns-it-pebble", "--network", "sdns-test", "--ip", PEBBLE,
+           "-v", f"{source}/pebble.json:/pebble.json:ro", "-e", "PEBBLE_VA_NOSLEEP=1",
+           PEBBLE_IMAGE, "-config", "/pebble.json", "-dnsserver", f"{AUTH4}:53")
+    return source
+
+
+def tls_node(name, address, source, volume=None, **env):
+    remove(name)
+    settings = {"ALLOW": "0.0.0.0/0", "TLS_DOMAIN": TLS_NAME, "CLUSTER_SECRET": "c0ffee" * 8,
+                "ACME_SERVER": "https://pebble:14000/dir", "MAX_QPS": "0",
+                "REQUESTS_CA_BUNDLE": "/pebble/root.pem", **env}
+    args = [x for k, v in settings.items() for x in ("-e", f"{k}={v}")]
+    if volume:
+        args += ["-v", f"{volume}:/var/lib/sdns"]
+    docker("run", "-d", "--name", name, "--network", "sdns-test", "--ip", address,
+           "--add-host", f"pebble:{PEBBLE}", "--memory", "512m", *CAPS,
+           "-v", f"{source}:/pebble:ro", "-v", f"{lab.conf}:/etc/sdns/conf.d:ro", *args, IMAGE)
+    wait_log(name, "health: OK")
+
+
+def served(address):
+    return lab.run("a", "python3", "-", address, TLS_NAME, stdin=CERT_OF).stdout.strip()
+
+
+@test
+def t28_certificates_are_issued_shared_and_guarded():
+    zone_file = os.path.join(lab.dir, "bench.zone")
+    with open(zone_file) as handle:
+        base = handle.read()
+    lab.write("bench.zone", base + f"tls 5 A {RES4}\ntls 5 A {RES_B}\n")
+    docker("restart", "sdns-it-auth")
+    nodes, volume = ("sdns-it-res", "sdns-it-res2"), "sdns-it-tls"
+    docker("volume", "rm", "-f", volume)
+    try:
+        source = certificate_authority()
+        tls_node(nodes[0], RES4, source, volume)
+        tls_node(nodes[1], RES_B, source)
+        for name in nodes:
+            wait_log(name, "tls: DoT on port 853", timeout=300)
+        both = logs(nodes[0]) + logs(nodes[1])
+        expect(both.count("tls: new certificate for"), 1, "requests to the authority\n" + both)
+        expect(both.count("tls: took the certificate"), 1, "copies between nodes\n" + both)
+        assert "PRIVATE KEY" not in both and "c0ffee" not in both, "a secret in the log"
+        first = served(RES4)
+        assert first and served(RES_B) == first, "the nodes serve different certificates"
+        for server in (RES4, RES_B):
+            for transport in ("+tls", "+https"):
+                expect(lab.status(transport, "n1.bench.test", server=server), "NOERROR",
+                       f"{transport} on {server}")
+        # Nothing is said to strangers, not even an error.
+        time.sleep(2)
+        for server in (RES4, RES_B):
+            out = lab.run("b", "python3", "-", server, stdin=STRANGER).stdout.split()
+            expect(out, ["silent"] * 4, f"port 80 of {server}")
+
+        # The same volume again: no new request.  ALLOW applies to DoT and DoH.
+        tls_node(nodes[0], RES4, source, volume, ALLOW=f"{A4}/32")
+        wait_log(nodes[0], "tls: serving")
+        expect(served(RES4), first, "certificate after recreation")
+        for transport in ("+tls", "+https"):
+            expect(lab.status(transport, "n1.bench.test"), "NOERROR", f"allowed, {transport}")
+            status = lab.status(transport, "n1.bench.test", client="b")
+            assert status in ("TIMEOUT", "REFUSED"), f"not allowed, {transport}: {status}"
+
+        # A new node with nothing stored copies it.
+        tls_node(nodes[1], RES_B, source)
+        wait_log(nodes[1], "tls: DoT on port 853", timeout=300)
+        assert "tls: took the certificate" in logs(nodes[1]), logs(nodes[1])
+        expect(served(RES_B), first, "copied certificate")
+
+        # One node alone, without a secret.
+        remove(*nodes)
+        lab.write("bench.zone", base + f"tls 5 A {RES4}\n")
+        docker("restart", "sdns-it-auth")
+        tls_node(nodes[0], RES4, source, CLUSTER_SECRET="", MAX_QPS="20")
+        wait_log(nodes[0], "tls: DoT on port 853", timeout=300)
+        out = lab.run("a", "sh", "-c", "echo 'n1.bench.test A' > /tmp/q && dnsperf -s "
+                      f"{RES4} -m dot -d /tmp/q -l 5 -Q 200 -t 1 -q 2000").stdout
+        sent = int(re.search(r"Queries sent:\s+(\d+)", out)[1])
+        done = int(re.search(r"Queries completed:\s+(\d+)", out)[1])
+        print(f"      DoT with MAX_QPS=20: {done} of {sent} answered")
+        assert done / sent < 0.5, f"the rate limit does not apply to DoT: {done}/{sent}"
+    finally:
+        remove(*nodes, "sdns-it-pebble")
+        docker("volume", "rm", "-f", volume)
+        lab.write("bench.zone", base)
+
+
+@test
+def t00_unit_tests_inside_the_image():
+    """The certificate tests need the image's cryptography package."""
+    result = docker("run", "--rm", "--name", "sdns-it-unit", "-v", f"{ROOT}:/repo:ro", "-w",
+                    "/repo", "--entrypoint", "python3", IMAGE, "-m", "unittest", "discover",
+                    "-s", "tests/unit", "-t", "tests/unit", check=False)
+    assert result.returncode == 0 and "skipped" not in result.stderr, result.stderr[-4000:]
 
 
 def main():

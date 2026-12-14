@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
 from .blocklist_names import normalise
+from .certificate import LETS_ENCRYPT, STAGING
 
 # Accepted spellings of settings that are fixed on purpose.  Setting one of
 # them to anything else only produces a warning.
@@ -27,6 +28,9 @@ class Config:
     log_level: int
     update_day: object  # 1-28, or None to have one picked at random
     stats_interval: int = 300  # seconds, 0 for none
+    tls_domain: str = ""      # empty: plain DNS only
+    acme_server: str = LETS_ENCRYPT
+    cluster_secret: str = ""  # shared by the nodes of tls_domain
     warnings: tuple = ()
     allow_hosts: tuple = ()  # ((name, IPv6 prefix length), ...)
 
@@ -102,6 +106,35 @@ def parse_urls(value):
     return tuple(urls)
 
 
+def parse_domain(value):
+    value = value.strip()
+    if not value:
+        return ""
+    name = normalise(value)
+    if not name:
+        raise ConfigError(f"TLS_DOMAIN: not a hostname: {value!r}")
+    return name
+
+
+def parse_acme_server(value):
+    value = value.strip()
+    if value in ("", "staging"):
+        return STAGING if value else LETS_ENCRYPT
+    parts = urlsplit(value)
+    if parts.scheme != "https" or not parts.netloc or any(c.isspace() for c in value):
+        raise ConfigError(f'ACME_SERVER: expected "staging" or an https URL, got {value!r}')
+    return value
+
+
+def parse_secret(value):
+    value = value.strip()
+    # It guards the private key and can be attacked offline, so no short ones.
+    if value and len(value) < 32:
+        raise ConfigError("CLUSTER_SECRET: too short; use at least 32 characters, "
+                          "e.g. from: openssl rand -hex 32")
+    return value
+
+
 def load(env):
     def get(name, default):
         return env.get(name, "").strip() or default
@@ -148,6 +181,9 @@ def load(env):
         workers=None if workers == "auto" else parse_int("WORKERS", workers, 1, 64),
         log_level=parse_int("LOG_LEVEL", get("LOG_LEVEL", "1"), 0, 5),
         update_day=parse_int("AUTO_UPDATE_DAY", day, 1, 28) if day else None,
+        tls_domain=parse_domain(env.get("TLS_DOMAIN", "")),
+        acme_server=parse_acme_server(env.get("ACME_SERVER", "")),
+        cluster_secret=parse_secret(env.get("CLUSTER_SECRET", "")),
         warnings=tuple(warnings),
         allow_hosts=hosts,
     )

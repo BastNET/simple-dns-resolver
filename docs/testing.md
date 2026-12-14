@@ -38,6 +38,8 @@ are additions).
 | 25 | Worst-case memory | 122,000 blocked names and full cache: two reloads, then a real full upgrade; nothing killed (peak about 500 of 512 MiB, including reclaimable file cache) |
 | 26 | Dynamic DNS allowlist | A record moves from one client to another: access follows, no restart |
 | 27 | Recursion over IPv6 | An answer fetched from an authoritative server known only by IPv6 address |
+| 28 | DoT and DoH certificates | Two nodes against Pebble (Let's Encrypt's test server): one request, the other node copies it; port 80 silent to strangers; `ALLOW` and `MAX_QPS` apply to DoT/DoH; reuse from the volume; a new node copies; one node alone |
+| 00 | Unit tests in the image | The certificate tests, which need the image's cryptography package |
 
 The brief's "graceful reload" (22) is covered by test 10.
 
@@ -105,4 +107,6 @@ Two things in the table are not explained:
 * Host networking on a real server, and IPv6 from outside the host.
 * cgroup v1 on a real v1 host (unit tests only).
 * A real dynamic DNS provider.
+* The real Let's Encrypt, and a certificate renewal end to end (renewal logic is
+  unit tested only).
 * Recursion over IPv6 to the real internet (only to a local server).

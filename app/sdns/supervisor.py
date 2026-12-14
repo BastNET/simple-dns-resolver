@@ -1,6 +1,7 @@
 """Main process: configure and run Unbound, and schedule the periodic jobs."""
 
 import os
+import random
 import pwd
 import shutil
 import signal
@@ -9,7 +10,8 @@ import subprocess
 import sys
 import time
 
-from . import blocklist, dynamic, health, log, merge, pkgupdate, resources, stats, unboundconf
+from . import (blocklist, certificate, dynamic, health, log, merge, pkgupdate, resources,
+               stats, unboundconf)
 from .config import ConfigError, load, redact
 
 BLOCKLIST_DIR = f"{unboundconf.STATE_DIR}/blocklist"
@@ -20,7 +22,10 @@ UPDATE_CHECK_EVERY = 3600
 UPDATE_RETRY_AFTER = 6 * 3600
 BLOCKLIST_RETRY_AFTER = 300
 RESOLVE_EVERY = 60
-JOB_TIMEOUT = {"blocklist": 900, "update": 1800}
+JOB_TIMEOUT = {"blocklist": 900, "update": 1800, "certificate": 600}
+CERTIFICATE_CHECK_EVERY = 12 * 3600
+# After failures.  Let's Encrypt allows 5 failed checks an hour.
+CERTIFICATE_RETRY_AFTER = (60, 600, 1800, 3600)
 
 
 def ipv6_available():
@@ -55,6 +60,13 @@ class Supervisor:
         self.next_resolve = now
         self.update_day = config.update_day
         self.next_stats = None
+        self.certificate = certificate.Certificate(
+            config.tls_domain, config.acme_server,
+            unboundconf.STATE_DIR) if config.tls_domain else None
+        self.serving = None      # digest of the certificate Unbound has loaded
+        self.responder = None
+        self.certificate_failures = 0
+        self.next_certificate = now + 5
 
     # -- setup ---------------------------------------------------------
 
@@ -67,6 +79,11 @@ class Supervisor:
         if not os.path.exists(unboundconf.TRUST_ANCHOR):
             shutil.copyfile(ROOT_KEY_SOURCE, unboundconf.TRUST_ANCHOR)
         os.chown(unboundconf.TRUST_ANCHOR, owner.pw_uid, owner.pw_gid)
+        if self.certificate:
+            for path in self.certificate.directories():
+                os.makedirs(path, exist_ok=True)
+                os.chown(path, owner.pw_uid, owner.pw_gid)
+                os.chmod(path, 0o755)
         # Scratch space left behind if a container was killed mid-update.
         for name in os.listdir(BLOCKLIST_DIR):
             if name.startswith(".work-"):
@@ -161,7 +178,7 @@ class Supervisor:
     def write_config(self):
         text = unboundconf.render(
             self.config, self.sizing, blocking=self.blocking, listen_v6=self.listen_v6,
-            query_v6=self.query_v6,
+            query_v6=self.query_v6, tls=self.certificate if self.serving else None,
             dynamic=self.hostnames.networks() if self.hostnames else ())
         with open(unboundconf.CONF_PATH, "w", encoding="ascii") as handle:
             handle.write(text)
@@ -250,9 +267,15 @@ class Supervisor:
     # -- jobs ----------------------------------------------------------
 
     def start_job(self, name, max_names=None):
+        unprivileged = {"user": "unbound", "group": "unbound", "extra_groups": []}
         if name == "blocklist":
             command = self.blocklist_command(max_names or self.sizing.max_blocked_names)
-            drop = {"user": "unbound", "group": "unbound", "extra_groups": []}
+            drop = unprivileged
+        elif name == "certificate":
+            # Under memory pressure the kernel should take certbot, not Unbound.
+            command = ["sh", "-c", 'echo 1000 > /proc/self/oom_score_adj; exec "$@"', "sh",
+                       sys.executable, "-m", "sdns.certificate"]
+            drop = unprivileged
         else:
             command, drop = [sys.executable, "-m", "sdns.pkgupdate"], {}
         process = subprocess.Popen(command, start_new_session=True, **drop)
@@ -280,6 +303,9 @@ class Supervisor:
                 ok = status == blocklist.UNCHANGED
             self.next_blocklist = now + self.blocklist_delay(ok)
             return
+        if name == "certificate":
+            self.finish_certificate(status)
+            return
         if status not in (pkgupdate.CHANGED, pkgupdate.UNCHANGED):
             self.next_update_check = now + UPDATE_RETRY_AFTER
             return
@@ -301,6 +327,7 @@ class Supervisor:
                       "keeps running. Recreate the container from a fresh image.")
             return
         log.info("update: restarting the resolver to run the new packages")
+        self.stop_responder()
         self.stop_unbound()
         os.execv(python, [python, "-m", "sdns"])
 
@@ -329,6 +356,60 @@ class Supervisor:
         if self.blocking and ("blocklist" in self.requested or now >= self.next_blocklist):
             self.requested.discard("blocklist")
             self.start_job("blocklist")
+            return
+        if self.certificate and now >= self.next_certificate:
+            self.start_job("certificate")
+
+    # -- certificate ---------------------------------------------------
+
+    def start_responder(self):
+        self.responder = subprocess.Popen(
+            [sys.executable, "-m", "sdns.challenge"])
+
+    def stop_responder(self):
+        if self.responder and self.responder.poll() is None:
+            self.responder.terminate()
+            try:
+                self.responder.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.responder.kill()
+                self.responder.wait()
+
+    def finish_certificate(self, status):
+        domain = self.certificate.domain
+        if status == certificate.BUSY:
+            delay = 60
+        elif status in (certificate.DONE, certificate.UNCHANGED):
+            self.certificate_failures = 0
+            # Spread out, so that nodes do not all ask at the same moment.
+            delay = CERTIFICATE_CHECK_EVERY + random.randrange(3600)
+        else:
+            delay = CERTIFICATE_RETRY_AFTER[
+                min(self.certificate_failures, len(CERTIFICATE_RETRY_AFTER) - 1)]
+            self.certificate_failures += 1
+            days = certificate.days_left(self.certificate)
+            have = f"the current one has {days:.0f} days left" if days is not None \
+                else "DoT and DoH stay off"
+            log.warn(f"tls: no certificate for {domain} this time; {have}. Retrying in "
+                     f"{delay // 60} min. Check that port 80 is open on every node it names.")
+        self.next_certificate = time.monotonic() + delay
+        digest = self.certificate.digest()
+        if not digest or digest == self.serving:
+            return
+        previous, self.serving = self.serving, digest
+        self.write_config()
+        if not self.check_config():
+            self.serving = previous
+            self.write_config()
+            return
+        # Ports and keys are only read at startup.
+        log.info("tls: restarting Unbound to load the certificate")
+        self.stop_unbound()
+        self.start_unbound()
+        if self.wait_until_ready():
+            days = certificate.days_left(self.certificate)
+            log.info(f"tls: DoT on port 853 and DoH on https://{domain}/dns-query; "
+                     f"certificate valid for {days or 0:.0f} more days")
 
     # -- health --------------------------------------------------------
 
@@ -378,12 +459,21 @@ class Supervisor:
             picked = ", picked at random"
         log.info(f"schedule: package updates on day {self.update_day} of each month "
                  f"(timezone {time.strftime('%Z')}{picked})")
+        if self.certificate:
+            self.serving = self.certificate.digest()
         self.configure()
         if not self.check_config():
             return 1
         if self.stopping:
             return 0
         self.applied_networks = self.hostnames.networks() if self.hostnames else ()
+        if self.certificate:
+            self.start_responder()
+            state = "serving" if self.serving else "waiting for a certificate for"
+            log.info(f"tls: {state} {self.certificate.domain}")
+            # A moment of chance, so nodes started together do not all ask at once.
+            if self.config.cluster_secret and not self.serving:
+                self.next_certificate = time.monotonic() + 5 + random.randrange(60)
         self.start_unbound()
         if self.wait_until_ready():
             log.info("ready: listening on port 53, UDP and TCP")
@@ -396,6 +486,8 @@ class Supervisor:
                 status = 1
                 break
             self.run_jobs()
+            if self.responder and self.responder.poll() is not None:
+                self.start_responder()
             if self.hostnames and time.monotonic() >= self.next_resolve:
                 self.refresh_hostnames()
             if time.monotonic() >= self.next_health:
@@ -406,6 +498,7 @@ class Supervisor:
         log.info("shutdown: stopping")
         if self.job:
             self.kill_job(grace=8)
+        self.stop_responder()
         self.stop_unbound()
         log.info("shutdown: complete")
         return status

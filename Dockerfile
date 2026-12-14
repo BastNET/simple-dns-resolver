@@ -10,6 +10,7 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y --no-install-recommends \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       systemd-standalone-sysusers unbound dns-root-data ca-certificates python3 tini tzdata \
+      certbot python3-cryptography \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /etc/sdns/conf.d /var/lib/sdns /var/lib/sdns-pkg /run/sdns \
@@ -21,7 +22,8 @@ ENV PYTHONPATH=/usr/local/lib/sdns \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-EXPOSE 53/udp 53/tcp
+# 80, 443 and 853 are used only with TLS_DOMAIN set.
+EXPOSE 53/udp 53/tcp 80/tcp 443/tcp 853/tcp
 VOLUME /var/lib/sdns
 
 HEALTHCHECK --interval=30s --timeout=6s --start-period=60s --retries=3 \

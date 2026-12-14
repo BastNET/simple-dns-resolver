@@ -39,7 +39,8 @@ def without_zones(text):
 
 
 def render(config, sizing, *, blocking, listen_v6, query_v6, control_socket=CONTROL_SOCKET,
-           dynamic=()):
+           dynamic=(), tls=None):
+    """tls is the certificate to serve DoT and DoH with, once there is one."""
     server = [
         ("username", '"unbound"'),
         ("chroot", '""'),
@@ -127,6 +128,18 @@ def render(config, sizing, *, blocking, listen_v6, query_v6, control_socket=CONT
     server += [("private-address", network) for network in PRIVATE_RANGES]
     # A dynamic DNS name may point at a LAN address; do not strip it.
     server += [("private-domain", f'"{name}"') for name, _ in config.allow_hosts]
+    if tls:
+        server += [
+            ("tls-service-pem", f'"{tls.chain}"'),
+            ("tls-service-key", f'"{tls.key}"'),
+            ("tls-port", "853"),
+            ("https-port", "443"),
+            ("http-endpoint", '"/dns-query"'),
+            ("interface-automatic-ports", '"53 443 853"'),
+        ]
+    # The certificate name may point at private addresses, in a LAN setup.
+    if config.tls_domain:
+        server.append(("private-domain", f'"{config.tls_domain}"'))
     server += [("access-control", f"{net} {action}")
                for net, action in access_control(config, dynamic).items()]
     if not query_v6:

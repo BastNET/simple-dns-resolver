@@ -24,7 +24,8 @@ CHANGED, UNCHANGED, FAILED, BUSY = 0, 10, 1, 11
 APT = ["apt-get", "-o", "Dpkg::Options::=--force-confdef",
        "-o", "Dpkg::Options::=--force-confold", "-o", "Acquire::Retries=3",
        "-o", "Acquire::http::Timeout=60"]
-ESSENTIAL = {"unbound", "dns-root-data", "python3", "tini", "ca-certificates", "tzdata"}
+ESSENTIAL = {"unbound", "dns-root-data", "python3", "tini", "ca-certificates", "tzdata",
+             "certbot", "python3-cryptography"}
 
 
 def last_scheduled(today, day):

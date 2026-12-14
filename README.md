@@ -28,6 +28,9 @@ without it, and an empty value blocks everyone.
 | `LOG_LEVEL` | `1` | Unbound verbosity, 0 to 5 |
 | `STATS_INTERVAL` | `5m` | How often to log a summary line; minimum `60s`, `0` off |
 | `AUTO_UPDATE_DAY` | random | Day of month, 1 to 28, for package updates |
+| `TLS_DOMAIN` | empty | Turns on DNS-over-TLS and DNS-over-HTTPS for this name |
+| `CLUSTER_SECRET` | empty | Shared by the nodes of `TLS_DOMAIN`; at least 32 characters |
+| `ACME_SERVER` | Let's Encrypt | `staging`, or the directory URL of another ACME authority |
 
 Fixed on purpose: DNSSEC validation, cache prefetch, TCP, and a 1232 byte UDP
 response limit.
@@ -70,6 +73,47 @@ ALLOW=home.example.com/64
 * Whoever controls the name, or its DNS zone, controls who gets in.  A DNSSEC
   signed zone helps.
 * A household shares one IPv4 address, so all its devices share `MAX_QPS`.
+
+## Encrypted DNS (DoT and DoH)
+
+```sh
+TLS_DOMAIN=resolve.example.com
+CLUSTER_SECRET=<openssl rand -hex 32>    # the same on every node; not needed for one node
+```
+
+The container gets a certificate from Let's Encrypt itself, renews it, and then
+answers DNS-over-TLS on port 853 and DNS-over-HTTPS on
+`https://resolve.example.com/dns-query` (port 443).  Plain DNS works from the
+start, also while there is no certificate yet.  `ALLOW` and `MAX_QPS` apply to
+both.  Setting `TLS_DOMAIN` accepts the authority's terms of service.
+
+**Needed:** every address of the name (A and AAAA) is a node, and ports 80, 443
+and 853 reach it.
+
+### Port 80
+
+It hangs up on everyone without a reply, except while a certificate is being
+issued.  A node about to ask for one first tells the others (a message only the
+secret can make), so that all of them answer the authority's checks, and tells
+them to close again afterwards (or they close by themselves after 10 minutes).
+A node that is asked for a token it does not have fetches it from the node that
+does.  A port scanner still sees the port as open.
+
+### Sharing the certificate
+
+A node that needs a certificate first asks the other nodes and copies theirs;
+only if none has a good one does it ask Let's Encrypt.  New nodes, also ones
+without a volume, therefore cost nothing against Let's Encrypt's limits.
+
+* The certificate and private key travel over port 80 **encrypted and
+  authenticated** with `CLUSTER_SECRET`.  Whoever has the secret can fetch the
+  key: keep it as a platform secret, and after a node is compromised change it
+  and the certificate.
+* Node clocks must agree within 5 minutes.
+* If **every** node restarts at once and none has a volume, a new certificate is
+  requested.  Let's Encrypt allows 5 identical ones a week.
+* Give at least one node a volume where you can.
+* Try a new setup with `ACME_SERVER=staging` first.
 
 ## Networking
 
