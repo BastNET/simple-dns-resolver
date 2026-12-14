@@ -1,4 +1,4 @@
-"""Allowlisting by (dynamic) DNS name.
+"""Allowing clients by (dynamic) DNS name.
 
 Names are resolved through the local Unbound, so lookups use full recursion and
 DNSSEC and do not depend on the host's resolver settings.
@@ -117,13 +117,13 @@ class Hostnames:
                 entries[str(rtype)] = {"addresses": found, "seen": self.clock()}
             new = sorted(a for e in entries.values() for a in e["addresses"])
             if errors and name not in self.failing:
-                log.warn(f"allowlist: lookup of {name} failed ({errors[0]}); "
+                log.warn(f"acl: lookup of {name} failed ({errors[0]}); "
                          "keeping the last known addresses for up to 24h")
                 self.failing.add(name)
             elif not errors:
                 self.failing.discard(name)
             if new != old:
-                log.info(f"allowlist: {name} is now {', '.join(new) or 'without addresses'}")
+                log.info(f"acl: {name} is now {', '.join(new) or 'without addresses'}")
         self.save()
         return self.networks() != before
 

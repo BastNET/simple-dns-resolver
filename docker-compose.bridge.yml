@@ -3,7 +3,7 @@
 #
 # Read "Bridge networking" in README.md first.  If Docker proxies a published
 # port, Unbound sees one gateway address for every client, which defeats the
-# allowlists and the per-client rate limit.
+# ALLOW setting and the per-client rate limit.
 services:
   resolver:
     extends:

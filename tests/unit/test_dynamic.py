@@ -9,26 +9,33 @@ from sdns import config, dynamic, unboundconf
 from sdns.health import build_query
 
 
+PUBLIC = "0.0.0.0/0,::/0"
+
+
+def load(env):
+    """config.load with the required ALLOW filled in."""
+    return config.load({"ALLOW": PUBLIC, **env})
+
+
 class Settings(unittest.TestCase):
     def test_naming_hosts_closes_the_public_default(self):
-        c = config.load({"ALLOWLIST_HOSTNAMES": "Home.Example.COM., office.example.net/56"})
+        c = load({"ALLOW": "Home.Example.COM., office.example.net/56"})
         self.assertEqual(c.allow_hosts, (("home.example.com", 128), ("office.example.net", 56)))
         self.assertEqual((c.allow_v4, c.allow_v6, c.warnings), ((), (), ()))
         rules = unboundconf.access_control(c, ("198.51.100.7/32",))
         self.assertEqual((rules["0.0.0.0/0"], rules["198.51.100.7/32"]), ("deny", "allow"))
 
     def test_explicit_ranges_are_added(self):
-        c = config.load({"ALLOWLIST_HOSTNAMES": "h.example.com",
-                         "ALLOWLIST_IPV4": "192.0.2.0/24"})
+        c = load({"ALLOW": "h.example.com,192.0.2.0/24"})
         self.assertEqual(c.allow_v4, ("192.0.2.0/24",))
-        c = config.load({"ALLOWLIST_HOSTNAMES": "h.example.com", "ALLOWLIST_IPV4": "0.0.0.0/0"})
+        c = load({"ALLOW": "h.example.com,0.0.0.0/0"})
         self.assertIn("IPv4 is open to everyone", " ".join(c.warnings))
 
     def test_invalid(self):
-        for value in ["1.2.3.4", "host", "a b.example", "h.example.com/32",
-                      "h.example.com/x", 'h.example.com" allow', "http://h.example.com"]:
+        for value in ["host", "a b.example", "h.example.com/32", "h.example.com/x",
+                      'h.example.com" allow', "http://h.example.com"]:
             with self.subTest(value), self.assertRaises(config.ConfigError):
-                config.load({"ALLOWLIST_HOSTNAMES": value})
+                load({"ALLOW": value})
 
 
 def reply(ident, records, flags=0x8180, rtype=1):

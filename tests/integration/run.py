@@ -68,8 +68,15 @@ def t01b_image_has_no_pending_upgrades():
 
 
 @test
+def t01c_allow_is_required():
+    out = docker("run", "--rm", "--name", "sdns-it-noallow", IMAGE, check=False)
+    expect(out.returncode, 2, "exit status without ALLOW")
+    assert "ALLOW is not set" in out.stdout + out.stderr, out.stderr
+
+
+@test
 def t02_ipv4_only_allowlist():
-    lab.resolver({"ALLOWLIST_IPV4": f"{A4}/32"})
+    lab.resolver({"ALLOW": f"{A4}/32"})
     expect(answers("a", RES4), "NOERROR", "allowed v4")
     expect(answers("b", RES4), "TIMEOUT", "other v4")
     expect(answers("a", RES6), "TIMEOUT", "v6 closed")
@@ -77,8 +84,16 @@ def t02_ipv4_only_allowlist():
 
 
 @test
+def t02b_empty_allow_blocks_everyone():
+    lab.resolver({"ALLOW": ""})  # healthy all the same: loopback is allowed
+    for client, server in (("a", RES4), ("b", RES4), ("a", RES6)):
+        expect(answers(client, server), "TIMEOUT", f"{client} via {server}")
+    assert "every client is blocked" in logs(RES)
+
+
+@test
 def t03_ipv6_only_allowlist():
-    lab.resolver({"ALLOWLIST_IPV6": f"{A6}/128"})
+    lab.resolver({"ALLOW": f"{A6}/128"})
     expect(answers("a", RES6), "NOERROR", "allowed v6")
     expect(answers("b", RES6), "TIMEOUT", "other v6")
     expect(answers("a", RES4), "TIMEOUT", "v4 closed")
@@ -86,8 +101,7 @@ def t03_ipv6_only_allowlist():
 
 @test
 def t04_multiple_ranges():
-    lab.resolver({"ALLOWLIST_IPV4": f"192.0.2.0/24,{A4}/32,{B4}/32",
-                  "ALLOWLIST_IPV6": f"2001:db8::/32, {B6}"})
+    lab.resolver({"ALLOW": f"192.0.2.0/24,{A4}/32,{B4}/32,2001:db8::/32, {B6}"})
     expect(answers("a", RES4), "NOERROR", "first range")
     expect(answers("b", RES4), "NOERROR", "second range")
     expect(answers("b", RES6), "NOERROR", "listed v6")
@@ -97,10 +111,10 @@ def t04_multiple_ranges():
 @test
 def t05_invalid_cidr_stops_the_container():
     for value in ("10.0.0.0/33", "10.1.1.1/8", "nonsense"):
-        lab.resolver({"ALLOWLIST_IPV4": value}, wait=False)
+        lab.resolver({"ALLOW": value}, wait=False)
         wait_for(lambda: not running(RES), "exit")
         expect(docker("inspect", "-f", "{{.State.ExitCode}}", RES).stdout.strip(), "2", value)
-        assert "ALLOWLIST_IPV4" in logs(RES), logs(RES)
+        assert "ALLOW: " in logs(RES), logs(RES)
 
 
 @test
@@ -434,6 +448,22 @@ def t22_failed_update_keeps_resolving():
 
 
 @test
+def t22b_random_update_day_survives_recreation():
+    volume = ("-v", "sdns-it-state:/var/lib/sdns")
+    docker("volume", "rm", "-f", "sdns-it-state")
+    try:
+        days = []
+        for _ in range(2):
+            lab.resolver({"AUTO_UPDATE_DAY": ""}, extra=volume)
+            days.append(re.search(r"on day (\d+) of each month \(.*picked at random",
+                                  logs(RES))[1])
+        expect(days[1], days[0], "the same day after recreating the container")
+    finally:
+        remove(RES)
+        docker("volume", "rm", "-f", "sdns-it-state")
+
+
+@test
 def t23_graceful_shutdown():
     lab.write("lists/a.rpz", zone("n1.bench.test"))
     lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.rpz"})
@@ -449,7 +479,7 @@ def t23_graceful_shutdown():
 def t24_published_ports_on_the_bridge():
     remove("sdns-it-pub")
     docker("run", "-d", "--name", "sdns-it-pub", "-p", "127.0.0.1:15353:53/udp",
-           "-p", "127.0.0.1:15353:53/tcp", IMAGE)
+           "-p", "127.0.0.1:15353:53/tcp", "-e", "ALLOW=0.0.0.0/0,::/0", IMAGE)
     wait_log("sdns-it-pub", "health: OK")
     sys.path.insert(0, os.path.join(ROOT, "app"))
     from sdns import health
@@ -524,7 +554,7 @@ def t26_dynamic_dns_allowlist():
 
     point_home_at(A4, A6)
     try:
-        lab.resolver({"ALLOWLIST_HOSTNAMES": "home.bench.test"})
+        lab.resolver({"ALLOW": "home.bench.test"})
         wait_log(RES, "hostnames now allow", timeout=30)
         for server in (RES4, RES6):
             expect(answers("a", server), "NOERROR", f"home via {server}")
@@ -567,7 +597,8 @@ stub-zone:
         docker("exec", "sdns-it-netns", "ip", "-6", "route", "add", "default",
                "via", "fd53:66::1", "dev", "eth0")
         docker("run", "-d", "--name", RES, "--network", "container:sdns-it-netns",
-               "--memory", "512m", *CAPS, "-v", f"{conf}:/etc/sdns/conf.d:ro", IMAGE)
+               "--memory", "512m", *CAPS, "-v", f"{conf}:/etc/sdns/conf.d:ro",
+               "-e", "ALLOW=0.0.0.0/0,::/0", IMAGE)
         wait_log(RES, "ready: listening")
         assert "no IPv6 route" not in logs(RES), logs(RES)
         time.sleep(2)

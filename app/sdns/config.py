@@ -25,45 +25,40 @@ class Config:
     blocklist_interval: int
     workers: object  # int, or None for automatic
     log_level: int
-    update_day: int
+    update_day: object  # 1-28, or None to have one picked at random
     warnings: tuple = ()
     allow_hosts: tuple = ()  # ((name, IPv6 prefix length), ...)
 
 
-def parse_cidrs(name, value, version):
-    """Parse a comma separated CIDR list.  A bare address means one host."""
-    result = []
-    for item in (part.strip() for part in value.split(",")):
-        if not item:
-            continue
-        _, slash, prefix = item.partition("/")
-        if "%" in item or (slash and not re.fullmatch(r"[0-9]{1,3}", prefix)):
-            raise ConfigError(f"{name}: malformed CIDR {item!r}")
-        try:
-            network = ipaddress.ip_network(item, strict=True)
-        except ValueError as exc:
-            raise ConfigError(f"{name}: invalid CIDR {item!r}: {exc}") from None
-        if network.version != version:
-            raise ConfigError(f"{name}: {item!r} is not an IPv{version} range")
-        if str(network) not in result:
-            result.append(str(network))
-    return tuple(result)
+def parse_allow(value):
+    """The ALLOW list: IPv4 and IPv6 addresses or CIDRs, and (dynamic) DNS names.
 
-
-def parse_hostnames(value):
-    """"name" or "name/64": the suffix widens the name's IPv6 addresses."""
-    hosts = {}
+    Returns (IPv4 ranges, IPv6 ranges, ((name, IPv6 prefix length), ...)).
+    A bare address means one host; "name/64" widens the name's IPv6 addresses.
+    """
+    ranges, hosts = {4: {}, 6: {}}, {}
     for item in (part.strip() for part in value.split(",")):
         if not item:
             continue
         text, slash, prefix = item.partition("/")
-        name = normalise(text)
-        if not name:
-            raise ConfigError(f"ALLOWLIST_HOSTNAMES: not a hostname: {item!r}")
-        if slash and not (re.fullmatch(r"[0-9]{1,3}", prefix) and 48 <= int(prefix) <= 128):
-            raise ConfigError(f"ALLOWLIST_HOSTNAMES: the IPv6 prefix must be 48 to 128: {item!r}")
-        hosts[name] = int(prefix) if slash else 128
-    return tuple(hosts.items())
+        if "%" in item or (slash and not re.fullmatch(r"[0-9]{1,3}", prefix)):
+            raise ConfigError(f"ALLOW: malformed entry {item!r}")
+        try:
+            ipaddress.ip_address(text)
+        except ValueError:
+            name = normalise(text)
+            if not name:
+                raise ConfigError(f"ALLOW: not an address, range or hostname: {item!r}") from None
+            if slash and not 48 <= int(prefix) <= 128:
+                raise ConfigError(f"ALLOW: a hostname's IPv6 prefix must be 48 to 128: {item!r}")
+            hosts[name] = int(prefix) if slash else 128
+            continue
+        try:
+            network = ipaddress.ip_network(item, strict=True)
+        except ValueError as exc:
+            raise ConfigError(f"ALLOW: invalid CIDR {item!r}: {exc}") from None
+        ranges[network.version][str(network)] = None
+    return tuple(ranges[4]), tuple(ranges[6]), tuple(hosts.items())
 
 
 def parse_int(name, value, low, high):
@@ -115,19 +110,18 @@ def load(env):
         if env.get(name, "").strip().lower() not in ("", fixed):
             warnings.append(f"{name} is fixed at {fixed}; the supplied value is ignored")
 
-    # For the allowlists, "unset" and "set but empty" differ: an operator who
-    # sets an empty list gets the closed result, never a public resolver.
-    # Restricting any of the three means "only what is listed": the public
-    # default then applies to nothing.
-    hosts = parse_hostnames(env.get("ALLOWLIST_HOSTNAMES", ""))
-    listed_v4 = parse_cidrs("ALLOWLIST_IPV4", env.get("ALLOWLIST_IPV4", ""), 4)
-    listed_v6 = parse_cidrs("ALLOWLIST_IPV6", env.get("ALLOWLIST_IPV6", ""), 6)
+    # ALLOW is required, so that nobody runs a public resolver by accident, and
+    # is taken as written: empty lets nobody in.
+    if "ALLOW" not in env:
+        raise ConfigError("ALLOW is not set.  List who may query, or use "
+                          "ALLOW=0.0.0.0/0,::/0 for a public resolver")
+    allow_v4, allow_v6, hosts = parse_allow(env["ALLOW"])
+    if not (allow_v4 or allow_v6 or hosts):
+        warnings.append("ALLOW is empty: every client is blocked")
+    # Narrower than "listed": naming everyone is not restricting.
     restricted = bool(hosts) or any(
         ranges and everyone not in ranges
-        for ranges, everyone in ((listed_v4, "0.0.0.0/0"), (listed_v6, "::/0")))
-    # A list that is set, even to nothing, is taken as written.
-    allow_v4 = listed_v4 if "ALLOWLIST_IPV4" in env or restricted else ("0.0.0.0/0",)
-    allow_v6 = listed_v6 if "ALLOWLIST_IPV6" in env or restricted else ("::/0",)
+        for ranges, everyone in ((allow_v4, "0.0.0.0/0"), (allow_v6, "::/0")))
     public_v4 = "0.0.0.0/0" in allow_v4
     public_v6 = "::/0" in allow_v6
     if public_v4 != public_v6 and restricted:
@@ -140,6 +134,7 @@ def load(env):
         warnings.append("MAX_QPS=0 disables per-client rate limiting")
 
     workers = get("WORKERS", "auto").lower()
+    day = get("AUTO_UPDATE_DAY", "")
     return Config(
         allow_v4=allow_v4,
         allow_v6=allow_v6,
@@ -148,7 +143,7 @@ def load(env):
         blocklist_interval=parse_interval(get("BLOCKLIST_UPDATE_INTERVAL", "12h")),
         workers=None if workers == "auto" else parse_int("WORKERS", workers, 1, 64),
         log_level=parse_int("LOG_LEVEL", get("LOG_LEVEL", "1"), 0, 5),
-        update_day=parse_int("AUTO_UPDATE_DAY", get("AUTO_UPDATE_DAY", "7"), 1, 28),
+        update_day=parse_int("AUTO_UPDATE_DAY", day, 1, 28) if day else None,
         warnings=tuple(warnings),
         allow_hosts=hosts,
     )

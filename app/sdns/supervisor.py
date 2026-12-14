@@ -53,6 +53,7 @@ class Supervisor:
         self.next_blocklist = None
         self.hostnames = None
         self.next_resolve = now
+        self.update_day = config.update_day
 
     # -- setup ---------------------------------------------------------
 
@@ -321,7 +322,7 @@ class Supervisor:
             forced = "update" in self.requested
             self.requested.discard("update")
             self.next_update_check = now + UPDATE_CHECK_EVERY
-            if forced or pkgupdate.due(self.config.update_day):
+            if forced or pkgupdate.due(self.update_day):
                 self.start_job("update")
                 return
         if self.blocking and ("blocklist" in self.requested or now >= self.next_blocklist):
@@ -361,9 +362,13 @@ class Supervisor:
             signal.signal(number, self.on_signal)
         for warning in self.config.warnings:
             log.warn(warning)
-        log.info(f"schedule: package updates on day {self.config.update_day} of each month "
-                 f"(timezone {time.strftime('%Z')})")
         self.prepare_directories()
+        picked = ""
+        if self.update_day is None:
+            self.update_day = pkgupdate.chosen_day(f"{unboundconf.STATE_DIR}/update-day")
+            picked = ", picked at random"
+        log.info(f"schedule: package updates on day {self.update_day} of each month "
+                 f"(timezone {time.strftime('%Z')}{picked})")
         self.configure()
         if not self.check_config():
             return 1

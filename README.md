@@ -7,28 +7,26 @@ the memory limit, and monthly in-container updates.
 ## Quick start
 
 ```sh
-cp .env.example .env    # optional
+cp .env.example .env    # then set ALLOW in it
 docker compose up -d
 dig @127.0.0.1 example.com
 docker compose logs -f
 ```
 
-**With no settings this is a public resolver** for anyone who can reach port
-53.  Restrict it with the allowlists if that is not what you want.
+**`ALLOW` is required**: it says who may query.  The container does not start
+without it, and an empty value blocks everyone.
 
 ## Settings
 
 | Variable | Default | |
 |---|---|---|
-| `ALLOWLIST_IPV4` | `0.0.0.0/0` | Comma separated CIDRs.  A bare address means one host |
-| `ALLOWLIST_IPV6` | `::/0` | Same for IPv6 |
-| `ALLOWLIST_HOSTNAMES` | empty | Comma separated (dynamic) DNS names to allow |
+| `ALLOW` | **required** | Who may query: comma separated IPv4 and IPv6 addresses, CIDRs and (dynamic) DNS names |
 | `MAX_QPS` | `100` | Queries per second **per client IP**, not for the server.  `0` disables |
 | `BLOCKLIST_URLS` | empty | Comma separated `http`, `https` or `file` URLs.  Empty disables filtering |
 | `BLOCKLIST_UPDATE_INTERVAL` | `12h` | `s`, `m`, `h`, `d`; minimum `60s` |
 | `WORKERS` | `auto` | Unbound threads |
 | `LOG_LEVEL` | `1` | Unbound verbosity, 0 to 5 |
-| `AUTO_UPDATE_DAY` | `7` | Day of month, 1 to 28 |
+| `AUTO_UPDATE_DAY` | random | Day of month, 1 to 28, for package updates |
 
 Fixed on purpose: DNSSEC validation, cache prefetch, TCP, and a 1232 byte UDP
 response limit.
@@ -38,10 +36,16 @@ the variable.
 
 ### Access control
 
-With none of the three set, everyone is allowed.  **Restrict any one of them
-and only what you list is allowed**: `ALLOWLIST_IPV4=203.0.113.5` alone also
-closes IPv6.  To keep one protocol public, say so (`ALLOWLIST_IPV6=::/0`); the
-log warns about it.
+```sh
+ALLOW=0.0.0.0/0,::/0                                      # everyone: a PUBLIC resolver
+ALLOW=203.0.113.5,2001:db8:1::/48,home.example.com/64     # only these
+ALLOW=                                                    # nobody
+```
+
+**Only what is listed gets in**, over both protocols: `ALLOW=203.0.113.5` alone
+also closes IPv6.  A bare address means one host.  `0.0.0.0/0` or `::/0` means
+everyone on that protocol.  An empty value blocks every client, and without
+`ALLOW` the container exits with status 2.
 
 Everyone else gets **no answer** (dropped, not refused, so the server cannot be
 used for reflection).  Loopback is always allowed for the health check.
@@ -49,10 +53,10 @@ used for reflection).  Loopback is always allowed for the health check.
 ### Allowing a dynamic DNS name
 
 ```sh
-ALLOWLIST_HOSTNAMES=home.example.com/64
+ALLOW=home.example.com/64
 ```
 
-* Only the name and any ranges you also list are allowed.
+* Put the name in `ALLOW`, alongside any addresses or ranges.
 * The name's A and AAAA records are looked up through this resolver every 60
   seconds; a change is applied without a restart.  Allow for the record's TTL
   and your DDNS client's delay.  Until then a new address is locked out and the
@@ -80,11 +84,11 @@ must be free on the host; on systems running `systemd-resolved`, set
 docker compose -f docker-compose.bridge.yml up -d
 ```
 
-The allowlists and rate limit work only if Unbound sees the real source
+`ALLOW` and the rate limit work only if Unbound sees the real source
 address.  Docker's userland proxy replaces it with the bridge gateway, which
 happens for IPv6 when Docker is not managing ip6tables, and for connections
 from the host itself.  Then **all such clients share one rate limit**, and an
-allowlist containing private ranges admits them all.
+`ALLOW` containing private ranges admits them all.
 
 IPv6 on a bridge may also not work at all: on a host that filters bridged
 traffic (`net.bridge.bridge-nf-call-ip6tables=1`) while Docker does not manage
@@ -188,7 +192,8 @@ and CPU quota respected), at most 16 and at most one per 128 MB.
 
 ## Package updates
 
-On `AUTO_UPDATE_DAY`, or at the next start if the container was stopped that
+Left empty, `AUTO_UPDATE_DAY` is picked at random and saved in the volume, so
+nodes do not all restart on the same day.  On that day, or at the next start if the container was stopped that
 day, the running container upgrades **all its packages** from the official
 Debian repositories (`apt-get dist-upgrade`), staying on the release the image
 was built with: security and point release fixes.  No reboot or container

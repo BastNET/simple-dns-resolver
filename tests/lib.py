@@ -170,7 +170,7 @@ stub-zone:
         remove(name)
         args = ["--memory", memory, "--memory-swap", memory, *CAPS,
                 "-v", f"{self.conf}:/etc/sdns/conf.d:ro", *extra]
-        for key, value in (env or {}).items():
+        for key, value in {"ALLOW": "0.0.0.0/0,::/0", **(env or {})}.items():
             args += ["-e", f"{key}={value}"]
         self.dual(name, RES4, RES4M, RES6, args, image)
         if wait:

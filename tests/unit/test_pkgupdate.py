@@ -71,6 +71,17 @@ class Run(unittest.TestCase):
         run = self.plan("Inst libssl4 (4.0 Debian)\nRemv libssl3t64 [3.6]\n")
         self.assertEqual(run.call_args.args[0][-1], "dist-upgrade")
 
+    def test_random_day_is_picked_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "update-day")
+            day = pkgupdate.chosen_day(path)
+            self.assertIn(day, range(1, 29))
+            self.assertEqual({pkgupdate.chosen_day(path) for _ in range(20)}, {day})
+            for junk in ("", "0", "29", "monday"):
+                with open(path, "w") as handle:
+                    handle.write(junk)
+                self.assertIn(pkgupdate.chosen_day(path), range(1, 29))
+
     def test_never_removes_what_the_resolver_is_made_of(self):
         for package in ("unbound", "python3:amd64", "tini"):
             with self.subTest(package), self.assertRaisesRegex(RuntimeError, "would remove"):

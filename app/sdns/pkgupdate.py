@@ -13,6 +13,7 @@ import datetime
 import fcntl
 import json
 import os
+import secrets
 import subprocess
 import sys
 
@@ -56,6 +57,25 @@ def due(day, directory=STATE_DIR, today=None):
         _read_date(os.path.join(directory, "baseline")),
         _read_date(os.path.join(directory, "last-success")),
     )
+
+
+def chosen_day(path):
+    """The random update day: picked once, then read back from path.
+
+    Kept with the blocklists in the volume, so it stays the same when the
+    container is restarted or recreated.
+    """
+    try:
+        with open(path, encoding="ascii") as handle:
+            day = int(handle.read())
+        if 1 <= day <= 28:
+            return day
+    except (OSError, ValueError):
+        pass
+    day = secrets.randbelow(28) + 1
+    with open(path, "w", encoding="ascii") as handle:
+        handle.write(f"{day}\n")
+    return day
 
 
 def installed():

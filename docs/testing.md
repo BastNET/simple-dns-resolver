@@ -17,6 +17,8 @@ are additions).
 | # | Scenario | What is checked |
 |---|---|---|
 | 1-4 | Public default, IPv4-only, IPv6-only, several CIDRs | Who gets an answer, per protocol; everyone else gets none; unbound not running as root |
+| 1c | ALLOW not set | Exit status 2 naming the variable |
+| 2b | Empty ALLOW | Nobody gets an answer |
 | 5 | Invalid CIDR | Exit status 2 naming the variable |
 | 6-8 | Blocklists off, one, several | NXDOMAIN for listed names only; RPZ pairs, exact and wildcard-only rules, exceptions, ignored redirects; deduplication |
 | 9 | Download failure | Other sources still apply; a hosts file is refused; unfiltered start if nothing was ever fetched |
@@ -29,6 +31,7 @@ are additions).
 | 20 | Scheduled update | A real August 2025 Debian 13 system upgrades 50 packages (Unbound 1.22.0 to 1.26.3), restarts in under a second, does not repeat |
 | 21 | Missed schedule | Update at start after "downtime" |
 | 22 | Failed update | Resolver unaffected |
+| 22b | Random update day | Picked once, the same after the container is recreated |
 | 23 | Shutdown | Clean exit status 0 in under 5 s |
 | 24 | Published ports | Answers through `-p`, Docker health |
 | 25 | Worst-case memory | 122,000 blocked names and full cache: two reloads, then a real full upgrade; nothing killed (peak about 500 of 512 MiB, including reclaimable file cache) |
