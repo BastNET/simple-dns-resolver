@@ -1,0 +1,148 @@
+#!/bin/bash
+# Set up a fresh Debian host as a resolver node.  Run as root.  Safe to run again.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+env_file=/root/sdns/.env
+
+# Ask first, so the rest runs unattended.  An existing .env is kept.
+if [ ! -f "$env_file" ]; then
+    read -rp "Name for DoT and DoH (empty: plain DNS only): " domain < /dev/tty
+    read -rp "Who may query [0.0.0.0/0 = everyone]: " allow < /dev/tty
+    read -rsp "Cluster secret, the same on every node (empty: one node): " secret < /dev/tty
+    echo
+    peers=""
+    if [ -n "$secret" ]; then
+        read -rp "Addresses of all nodes (empty: those the name resolves to): " peers < /dev/tty
+    fi
+fi
+
+apt-get update
+apt-get install -y ca-certificates curl wget nano htop lsof jq dnsutils vnstat tuned chrony cron \
+    dphys-swapfile ufw unattended-upgrades apt-listchanges needrestart reboot-notifier
+
+timedatectl set-timezone UTC
+
+# Docker, from Docker's repository
+for package in docker.io docker-compose docker-doc docker-buildx podman-docker containerd runc; do
+    if dpkg -s "$package" >/dev/null 2>&1; then apt-get remove -y "$package"; fi
+done
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+cat > /etc/apt/sources.list.d/docker.sources <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/debian
+Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+# Free port 53
+if systemctl is-active --quiet systemd-resolved; then
+    mkdir -p /etc/systemd/resolved.conf.d
+    printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/sdns.conf
+    ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+    systemctl restart systemd-resolved
+fi
+
+# Automatic updates
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+mkdir -p /etc/needrestart/conf.d
+echo "\$nrconf{restart} = 'a';" > /etc/needrestart/conf.d/99-local.conf
+
+# Reboot if an update asks for it, on a day picked for this host and two weeks
+# after it, so that the nodes do not go down together
+cat > /etc/systemd/system/monthly-reboot-check.service <<'EOF'
+[Unit]
+Description=Reboot if an update needs it
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'if [ -f /var/run/reboot-required ]; then systemctl reboot; fi'
+EOF
+timer=/etc/systemd/system/monthly-reboot-check.timer
+if [ ! -f "$timer" ]; then          # the day is kept when run again
+    day=$((RANDOM % 14 + 1))
+    cat > "$timer" <<EOF
+[Unit]
+Description=Check for a needed reboot twice a month
+
+[Timer]
+OnCalendar=*-*-$day,$((day + 14)) 00:00:00
+RandomizedDelaySec=6h
+
+[Install]
+WantedBy=timers.target
+EOF
+fi
+systemctl daemon-reload
+systemctl enable --now monthly-reboot-check.timer chrony cron docker tuned vnstat
+
+# Firewall, IPv4 only
+sed -i 's/^IPV6=.*/IPV6=no/' /etc/default/ufw
+ufw limit 22/tcp
+for port in 53/udp 53/tcp 80/tcp 443/tcp 853/tcp; do ufw allow "$port"; done
+ufw --force enable
+
+# CrowdSec
+curl -fsSL https://install.crowdsec.net | sh
+apt-get install -y crowdsec crowdsec-firewall-bouncer-nftables
+
+# The resolver
+mkdir -p /root/sdns
+cat > /root/sdns/docker-compose.yml <<'EOF'
+services:
+  resolver:
+    image: bastnet/sdns-res:latest
+    pull_policy: always
+    container_name: sdns
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - sdns-state:/var/lib/sdns
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, SETUID, SETGID, KILL, CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      nofile: 65536
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  sdns-state:
+EOF
+if [ ! -f "$env_file" ]; then
+    (
+        umask 077
+        cat > "$env_file" <<EOF
+ALLOW='${allow:-0.0.0.0/0}'
+BLOCKLIST_URLS='https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/rpz/tif-1.txt,https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/rpz/tif-2.txt'
+TLS_DOMAIN='$domain'
+CLUSTER_SECRET='$secret'
+CLUSTER_PEERS='$peers'
+EOF
+    )
+fi
+(cd /root/sdns && docker compose up -d)
+
+# Pull and restart on a new image, once a day
+echo "$((RANDOM % 60)) 4 * * * root cd /root/sdns && docker compose up -d --quiet-pull && docker image prune -f" \
+    > /etc/cron.d/sdns-update
+
+echo
+grep OnCalendar "$timer"
+echo "Done.  Settings are in /root/sdns/.env.  Watch it start:  cd /root/sdns && docker compose logs -f"
