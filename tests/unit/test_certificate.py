@@ -101,7 +101,12 @@ def write_issued(node, pair):
             handle.write(text)
 
 
-@unittest.skipUnless(x509, "needs the cryptography package")
+# Reading a certificate's dates needs version 42 or newer. The image has it; an
+# older host, such as the CI runner, leaves these to the run inside the image.
+DATES = x509 is not None and hasattr(x509.Certificate, "not_valid_before_utc")
+
+
+@unittest.skipUnless(DATES, "needs cryptography 42 or newer")
 class Job(unittest.TestCase):
     def run_job(self, network, me="a", issued=None):
         """Returns (status, whether certbot ran, which nodes were open while it did)."""
