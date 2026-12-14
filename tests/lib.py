@@ -100,7 +100,8 @@ class Lab:
         except OSError:
             raise SystemExit("another test or benchmark run is in progress") from None
         self.down()
-        docker("build", "-q", "-t", IMAGE, ROOT)
+        if not os.environ.get("SDNS_SKIP_BUILD"):
+            docker("build", "-q", "-t", IMAGE, ROOT)
         docker("build", "-q", "-t", CLIENT_IMAGE, "-f",
                os.path.join(ROOT, "tests", "Dockerfile.client"), os.path.join(ROOT, "tests"))
         docker("network", "create", "--subnet", "172.31.53.0/24", NETWORK)

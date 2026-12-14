@@ -5,8 +5,9 @@
 #   secret   DOCKERHUB_USERNAME  the account you sign in with
 #   secret   DOCKERHUB_TOKEN     its access token, with read and write access
 #
-# Each architecture is built and tested on its own native runner and pushed as
-# DATE-ARCH.  Only when both pass are DATE and latest pointed at the pair.
+# Each architecture is built and tested on its own native runner, then pushed
+# without a tag.  Only when both pass are "latest" and a dated tag (for going
+# back) pointed at the pair.  No other tags are created.
 #
 # Note: GitHub disables scheduled workflows in a PUBLIC repository after 60 days
 # without repository activity, which is shorter than this schedule.
@@ -63,29 +64,46 @@ jobs:
         run: python3 -m unittest discover -s tests/unit -t tests/unit
 
       - name: Build from the newest base and packages
-        run: docker build --pull --no-cache -t sdns:dev .
+        run: |
+          docker buildx create --name publish --driver docker-container
+          docker buildx build --builder publish --pull --no-cache --load -t sdns:dev .
 
-      # The suite reuses the image just built, so what is pushed is what passed.
       - name: Integration tests
+        env:
+          SDNS_SKIP_BUILD: "1"   # test the image built above
         run: tests/integration/run.py
 
-      - name: Push this architecture
+      # Same builder, so this comes from its cache: what is pushed is what passed.
+      - name: Push this architecture, untagged
         env:
-          TAG: ${{ needs.prepare.outputs.date }}-${{ matrix.arch }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-          docker tag sdns:dev "$IMAGE:$TAG"
-          docker push "$IMAGE:$TAG"
+          docker buildx build --builder publish --provenance=false \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file metadata.json .
           docker logout
+          mkdir digests
+          jq -r '."containerimage.digest"' metadata.json > "digests/${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/${{ matrix.arch }}
 
   publish:
     needs: [prepare, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Point the dated tag and latest at both architectures
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+
+      - name: Point latest and the dated tag at both architectures
         env:
           DATE: ${{ needs.prepare.outputs.date }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -93,6 +111,6 @@ jobs:
         run: |
           echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
           docker buildx imagetools create -t "$IMAGE:$DATE" -t "$IMAGE:latest" \
-            "$IMAGE:$DATE-amd64" "$IMAGE:$DATE-arm64"
+            "$IMAGE@$(cat digests/amd64)" "$IMAGE@$(cat digests/arm64)"
           docker buildx imagetools inspect "$IMAGE:latest"
           docker logout
