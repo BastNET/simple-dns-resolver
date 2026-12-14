@@ -17,7 +17,7 @@ import tempfile
 import time
 import urllib.request
 
-from . import log, merge, rpz
+from . import log, merge, resources, rpz
 from .config import load, redact
 
 CHANGED, UNCHANGED, FAILED = 0, 10, 1
@@ -107,7 +107,11 @@ def file_digest(path):
 
 
 def update(urls, directory, max_names):
-    """max_names is the memory allowed, in units of one RPZ rule."""
+    """max_names is what fits comfortably in memory, in units of one RPZ rule.
+
+    A bigger list is warned about and loaded all the same: the host may have
+    swap, and the figure assumes the worst moment of a reload.
+    """
     os.makedirs(os.path.join(directory, "sources"), exist_ok=True)
     failed = 0
     with tempfile.TemporaryDirectory(dir=directory, prefix=".work-") as scratch:
@@ -137,11 +141,12 @@ def update(urls, directory, max_names):
         total = zone_count + rule_count
         units = merge.cost(zone_count, rule_count)
         if units > max_names:
-            log.error(
-                f"blocklist: {total} rules need more memory than this limit leaves "
-                f"({units} of {max_names}); existing list kept. Use smaller lists or more memory."
+            needed = units * resources.BYTES_PER_BLOCKED_NAME // resources.MIB
+            log.warn(
+                f"blocklist: {total} rules are more than this memory comfortably holds "
+                f"(they may need {needed} MiB during a reload); loading them anyway. "
+                f"If memory runs out the resolver is killed: use smaller lists then."
             )
-            return FAILED
 
         # Drop caches of sources that are no longer configured.
         wanted = {os.path.basename(source_path(directory, u)) for u in urls}

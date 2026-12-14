@@ -53,8 +53,8 @@ def t01_default_public_resolver():
         expect(answers(client, server), "NOERROR", f"{client} via {server}")
     assert "rpz:" not in conf()
     log = logs(RES)
-    for text in ("cgroup v2 memory.max", "msg-cache 64 MiB, rrset-cache 128 MiB",
-                 "IPv4 allow 0.0.0.0/0", "IPv6 allow ::/0", "100 queries/s per client IP",
+    for text in ("cgroup v2 memory.max", "cache 128 MiB (msg 42, rrset 86)",
+                 "IPv4 allow 0.0.0.0/0", "IPv6 allow ::/0", "200 queries/s with a valid DNS cookie, 100 without",
                  "config: unbound-checkconf: no errors"):
         assert text in log, text
     assert "warning:" not in log, "unbound warnings at startup"
@@ -257,7 +257,7 @@ def t13_rate_limit():
     lab.resolver({"MAX_QPS": "20"})
     for server in (RES4, RES6):
         sent, done = flood(server)
-        # About 20/s plus a tenth of the excess: ~19% of 200/s.
+        # Half of MAX_QPS without a cookie: 10/s plus a tenth of the excess, ~15% of 200/s.
         assert 0.05 < done / sent < 0.35, f"{server}: {done}/{sent} answered"
     expect(answers("b", RES4), "NOERROR", "another client is unaffected")
     lab.resolver({"MAX_QPS": "1000"})
@@ -298,6 +298,7 @@ def t14_dns_cookies():
     result = lab.run("a", "python3", "-", RES4, stdin=COOKIE_FLOOD)
     assert result.returncode == 0, result.stderr
     sent, done = map(int, result.stdout.split())
+    # The whole of MAX_QPS with one: 20/s plus a tenth of the excess, ~19%.
     assert 0.05 < done / sent < 0.35, f"valid-cookie client not limited: {done}/{sent}"
 
 
@@ -351,12 +352,12 @@ def fill_cache(memory, expected_sizes):
 
 @test
 def t17_memory_512m():
-    fill_cache("512m", "msg-cache 64 MiB, rrset-cache 128 MiB")
+    fill_cache("512m", "cache 128 MiB (msg 42, rrset 86)")
 
 
 @test
 def t18_memory_1g():
-    fill_cache("1g", "msg-cache 128 MiB, rrset-cache 256 MiB")
+    fill_cache("1g", "cache 256 MiB (msg 85, rrset 171)")
 
 
 @test

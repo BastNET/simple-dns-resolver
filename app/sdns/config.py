@@ -163,7 +163,7 @@ def load(env):
         warnings.append(f"{open_family} is open to everyone although other access is "
                         "restricted")
 
-    max_qps = parse_int("MAX_QPS", get("MAX_QPS", "100"), 0, 1_000_000)
+    max_qps = parse_int("MAX_QPS", get("MAX_QPS", "200"), 0, 1_000_000)
     if max_qps == 0:
         warnings.append("MAX_QPS=0 disables per-client rate limiting")
 

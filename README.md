@@ -21,7 +21,7 @@ without it, and an empty value blocks everyone.
 | Variable | Default | |
 |---|---|---|
 | `ALLOW` | **required** | Who may query: comma separated IPv4 and IPv6 addresses, CIDRs and (dynamic) DNS names |
-| `MAX_QPS` | `100` | Queries per second **per client IP**, not for the server.  `0` disables |
+| `MAX_QPS` | `200` | Queries per second **per client IP**, not for the server.  Clients without a DNS cookie get half.  `0` disables |
 | `BLOCKLIST_URLS` | empty | Comma separated `http`, `https` or `file` URLs.  Empty disables filtering |
 | `BLOCKLIST_UPDATE_INTERVAL` | `12h` | `s`, `m`, `h`, `d`; minimum `60s` |
 | `WORKERS` | `auto` | Unbound threads |
@@ -150,8 +150,8 @@ later manage ip6tables by default; older versions need `"ip6tables": true` (and
 
 | Measure | Effect |
 |---|---|
-| `ip-ratelimit` = `MAX_QPS` | Above the limit, 9 of 10 queries from that IP are dropped |
-| `ip-ratelimit-cookie` = `MAX_QPS` | Same for clients with a valid DNS cookie, which would otherwise be unlimited |
+| `ip-ratelimit` = half of `MAX_QPS` | For clients without a valid DNS cookie: above the limit, 9 of 10 queries from that IP are dropped |
+| `ip-ratelimit-cookie` = `MAX_QPS` | The same, at twice the rate, for clients with a valid cookie, which would otherwise be unlimited |
 | `wait-limit` | Caps queries one IP has waiting on recursion |
 | 1232 byte UDP limit | Larger answers are truncated; clients retry over TCP |
 | `deny-any`, `minimal-responses` | Smaller answers |
@@ -165,7 +165,9 @@ each one, and spoofed queries spread over many victim addresses stay under it.
 A public resolver should also have monitoring, and upstream or firewall
 protection against volumetric attacks.
 
-Clients behind one NAT share a limit; raise `MAX_QPS` for large networks.
+Clients behind one NAT share a limit; raise `MAX_QPS` for large networks.  Many
+devices, among them most home routers and phones, send no cookie, so the half
+limit is the one that usually applies.
 
 Answers that point public names at private addresses are stripped (DNS
 rebinding protection).
@@ -193,7 +195,7 @@ supported: such a source is rejected with an error in the log.
   unblocks a name that some list blocks by that very name.
 
 * Each source is cached separately.  If one fails, its last good copy is used.
-* A download that is empty, mostly junk, truncated or too large is rejected.
+* A download that is empty, mostly junk, truncated or over 128 MiB is rejected.
 * The zone file is replaced by rename, then loaded with Unbound's
   `fast_reload`: queries keep being answered and the cache is kept.
 * Saved lists are used immediately after a restart.
@@ -211,26 +213,37 @@ supported: such a source is rejected with an error in the log.
 Entry counts are as of December 2026 and lists grow.  An entry is a name,
 usually with its subdomains; names that come without their `*.` rule take a
 third more room.  Unbound holds the old and new list during a reload and keeps
-that memory, which is included here.  Large lists shrink the caches, and lists
-that cannot fit are rejected with an error.  Cache sizes are set at startup, so
+that memory, which is included here.  Large lists shrink the caches.
+
+The table is advice, not a limit.  A bigger list is **loaded anyway**, with a
+warning in the log, and the caches shrink to 16 MB.  That works
+on a host with memory or swap to spare.  Where neither is left, the kernel kills
+the resolver, and it is killed again at each restart until the lists are made
+smaller.  A container memory limit with no swap (`memswap_limit` equal to
+`mem_limit`, as in the Compose files here) rules out swap.  Cache sizes are set at startup, so
 restart after switching to much bigger lists.
 
 ## Memory and CPU
 
-The limit is the smallest of host RAM and the cgroup (v1 or v2) limit.  Caches
-get 3/8 of it, one third message cache and two thirds RRset cache:
+The limit is the smallest of host RAM and the cgroup (v1 or v2) limit.  The
+message and RRset caches together come in fixed sizes: 16, 32, 64, 128, 256,
+512 MB or 1 GB.  The largest one within 3/8 of the limit is used, one
+third for messages and two thirds for RRsets:
 
-| Limit | msg-cache | rrset-cache |
-|---|---|---|
-| 512 MB | 64 MB | 128 MB |
-| 1 GB | 128 MB | 256 MB |
+| Limit | Both caches |
+|---|---|
+| 512 MB | 128 MB |
+| 1 GB | 256 MB |
+| 2 GB | 512 MB |
+| 3 GB or more | 1 GB |
 
 With blocklists on, room for at least 100,000 domains is set aside whatever the
-list's size, so it can grow without a restart.  At 512 MB that leaves caches of
-32 MB and 64 MB.  256 MB plus 1/16 of the limit is
-always kept free for Unbound itself, DNSSEC and the package updater (about
-125 MB while it runs).  If memory does run out, the kernel is told to kill the
-update or download job, not the resolver.
+list's size, so it can grow without a restart.  At 512 MB that leaves 64 MB for
+the caches.  A list larger than memory comfortably holds leaves 16 MB, the
+smallest size.  256 MB plus 1/16 of the limit is always kept free for Unbound
+itself, DNSSEC and the package updater (about 125 MB while it runs).  If memory
+does run out, the kernel is told to kill the update or download job, not the
+resolver.
 
 The supported minimum is 512 MB.  Threads default to the CPUs available (cpuset
 and CPU quota respected), at most 16 and at most one per 128 MB.

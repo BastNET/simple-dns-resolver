@@ -38,6 +38,11 @@ def without_zones(text):
     return "".join(result)
 
 
+def anonymous_qps(max_qps):
+    """The limit for queries without a valid DNS cookie.  Never 0: that is unlimited."""
+    return max(1, max_qps // 2)
+
+
 def render(config, sizing, *, blocking, listen_v6, query_v6, control_socket=CONTROL_SOCKET,
            dynamic=(), tls=None):
     """tls is the certificate to serve DoT and DoH with, once there is one."""
@@ -109,15 +114,18 @@ def render(config, sizing, *, blocking, listen_v6, query_v6, control_socket=CONT
         ("module-config", '"respip validator iterator"' if blocking else '"validator iterator"'),
     ]
     if config.max_qps:
+        anonymous = anonymous_qps(config.max_qps)
         server += [
-            ("ip-ratelimit", config.max_qps),
-            # Without this, clients with a valid cookie are not limited at all.
+            # A valid cookie shows the client really is at its address, so it
+            # gets the whole of MAX_QPS; without one, half.  Unbound does not
+            # limit cookie clients at all unless told to.
+            ("ip-ratelimit", anonymous),
             ("ip-ratelimit-cookie", config.max_qps),
             ("ip-ratelimit-factor", "10"),
             ("ip-ratelimit-size", "4m"),
             ("ip-ratelimit-slabs", sizing.slabs),
         ]
-        wait = min(1000, max(100, config.max_qps * 2))
+        wait = min(1000, max(100, anonymous * 2))
     else:
         wait = 1000
     server += [

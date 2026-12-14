@@ -105,6 +105,9 @@ def _names_fitting(mib):
 # startup: it may grow, or the first download may have failed.
 MIN_NAME_ROOM = 100_000
 
+# Message and RRset cache together come in these sizes only.
+CACHE_STEPS_MIB = (16, 32, 64, 128, 256, 512, 1024)
+
 
 def startup_name_cap(limit_bytes):
     """Most blocked names that can ever fit: caches shrunk to their floor."""
@@ -120,11 +123,13 @@ def size(limit_bytes, cpus, workers=None, blocked_names=0, blocking=False):
         room = max(blocked_names * 11 // 10, MIN_NAME_ROOM)
         room = max(blocked_names, min(room, startup_name_cap(limit_bytes)))
         blocked_mib = -(-room * BYTES_PER_BLOCKED_NAME // MIB)
-    # 3/8 of the limit (192 MiB at 512, 384 MiB at 1 GiB), less if a large
-    # blocklist needs the room.
-    total = min(limit * 3 // 8, limit - reserve - blocked_mib)
-    msg = min(1024, max(8, total // 3))
-    rrset = msg * 2 if total >= 24 else 16
+    # The largest step within 3/8 of the limit, or within what a large blocklist
+    # leaves; never below the smallest one, even for a list that leaves nothing.
+    budget = min(limit * 3 // 8, limit - reserve - blocked_mib)
+    total = max((step for step in CACHE_STEPS_MIB if step <= budget),
+                default=CACHE_STEPS_MIB[0])
+    msg = total // 3
+    rrset = total - msg
 
     threads = workers or min(cpus, 16, max(1, limit // 128))
     slabs = 1

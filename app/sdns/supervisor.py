@@ -150,20 +150,21 @@ class Supervisor:
         names = self.prepare_blocklist(memory)
         sizing = resources.size(memory, cpus, config.workers, names, self.blocking)
         self.sizing = sizing
-        log.info(f"sizing: {sizing.threads} thread(s), msg-cache {sizing.msg_mib} MiB, "
-                 f"rrset-cache {sizing.rrset_mib} MiB, key-cache {sizing.key_mib} MiB")
+        log.info(f"sizing: {sizing.threads} thread(s), cache {sizing.msg_mib + sizing.rrset_mib} MiB "
+                 f"(msg {sizing.msg_mib}, rrset {sizing.rrset_mib}), key-cache {sizing.key_mib} MiB")
         if self.blocking:
             log.info(f"sizing: room for {sizing.max_blocked_names} blocked domains, "
                      f"{names} loaded")
             if names > sizing.max_blocked_names:
-                log.warn("sizing: the saved blocklist is too large for this memory limit")
+                log.warn("sizing: the blocklist is larger than this memory comfortably holds")
 
         log.info(f"acl: IPv4 allow {', '.join(config.allow_v4) or 'nobody'}")
         log.info(f"acl: IPv6 allow {', '.join(config.allow_v6) or 'nobody'}")
         log.info("acl: loopback is always allowed; all other clients are dropped")
         if config.max_qps:
-            log.info(f"rate limit: {config.max_qps} queries/s per client IP (not a server "
-                     "total), with and without DNS cookies; UDP responses capped at 1232 bytes")
+            log.info(f"rate limit: per client IP (not a server total), {config.max_qps} queries/s "
+                     f"with a valid DNS cookie, {unboundconf.anonymous_qps(config.max_qps)} without; "
+                     "UDP responses capped at 1232 bytes")
 
         self.listen_v6, self.query_v6 = ipv6_available()
         if not self.query_v6:

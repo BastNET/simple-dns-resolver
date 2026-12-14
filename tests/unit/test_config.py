@@ -18,7 +18,7 @@ class Defaults(unittest.TestCase):
     def test_no_environment(self):
         c = load({})
         self.assertEqual((c.allow_v4, c.allow_v6), (("0.0.0.0/0",), ("::/0",)))
-        self.assertEqual((c.max_qps, c.log_level, c.update_day, c.workers), (100, 1, None, None))
+        self.assertEqual((c.max_qps, c.log_level, c.update_day, c.workers), (200, 1, None, None))
         self.assertEqual((c.blocklist_urls, c.blocklist_interval), ((), 43200))
         self.assertEqual(c.warnings, ())
 
@@ -110,9 +110,12 @@ def render(c, blocking=False, listen_v6=True, query_v6=True):
 
 
 class Render(unittest.TestCase):
+    def test_a_small_limit_does_not_become_unlimited(self):
+        self.assertIn("ip-ratelimit: 1\n", render(load({"MAX_QPS": "1"})))
+
     def test_rate_limit_covers_cookie_clients(self):
         text = render(load({"MAX_QPS": "42"}))
-        self.assertIn("ip-ratelimit: 42\n", text)
+        self.assertIn("ip-ratelimit: 21\n", text)
         self.assertIn("ip-ratelimit-cookie: 42\n", text)
         self.assertIn("answer-cookie: yes", text)
 
