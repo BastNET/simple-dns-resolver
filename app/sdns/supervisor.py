@@ -82,6 +82,8 @@ class Supervisor:
         self.next_resolve = now
         self.update_day = config.update_day
         self.next_stats = None
+        self.zone_blocks = log.Counter()
+        self.zone_blocks_reported = 0
         self.certificate = certificate.Certificate(
             config.tls_domain, config.acme_server,
             unboundconf.STATE_DIR) if config.tls_domain else None
@@ -175,8 +177,10 @@ class Supervisor:
         log.info(f"sizing: {sizing.threads} thread(s), cache {sizing.msg_mib + sizing.rrset_mib} MiB "
                  f"(msg {sizing.msg_mib}, rrset {sizing.rrset_mib}), key-cache {sizing.key_mib} MiB")
         if self.blocking:
-            log.info(f"sizing: room for {sizing.max_blocked_names} blocked domains, "
-                     f"{names} loaded")
+            # names is a weight: a domain with its subdomains is under one rule.
+            domains = blocklist.read_meta(BLOCKLIST_DIR).get("domains", 0) if names else 0
+            log.info(f"sizing: {domains} blocked domains loaded; in memory they weigh as "
+                     f"{names} RPZ rules, and there is room for {sizing.max_blocked_names}")
             if names > sizing.max_blocked_names:
                 log.warn("sizing: the blocklist is larger than this memory comfortably holds")
 
@@ -233,9 +237,10 @@ class Supervisor:
         self.unbound = subprocess.Popen(
             ["unbound", "-d", "-c", unboundconf.CONF_PATH],
             env={**os.environ, "MALLOC_ARENA_MAX": "2"}, stderr=subprocess.PIPE)
+        self.zone_blocks_reported = self.zone_blocks.total
         skip = HANDSHAKE_NOISE if self.config.log_level == 0 else None
         self.unbound_log = threading.Thread(
-            target=log.relay, args=(self.unbound.stderr, "unbound", skip), daemon=True)
+            target=log.relay, args=(self.unbound.stderr, "unbound", skip, self.zone_blocks), daemon=True)
         self.unbound_log.start()
 
     def finish_unbound_log(self):
@@ -476,8 +481,11 @@ class Supervisor:
     def report_stats(self):
         ok, output = self.control("stats")  # also resets the counters
         if ok:
+            total = self.zone_blocks.total
             log.info(stats.summary(output, stats.read_rss_mib(self.unbound.pid),
-                                   self.sizing.msg_mib + self.sizing.rrset_mib))
+                                   self.sizing.msg_mib + self.sizing.rrset_mib,
+                                   total - self.zone_blocks_reported))
+            self.zone_blocks_reported = total
         else:
             log.warn(f"stats: unavailable: {output}")
         self.next_stats = time.monotonic() + self.config.stats_interval

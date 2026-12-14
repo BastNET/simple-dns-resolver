@@ -40,6 +40,22 @@ class Format(unittest.TestCase):
             self.capture(lambda: log.relay(stream, "unbound", "ssl handshake failed")),
             ["[unbound] ERROR could not open ports"])
 
+    def test_local_zone_reports_are_counted_and_never_written(self):
+        lines = (
+            "ads.example. always_nxdomain 192.0.2.7@5000 x.ads.example. A IN",
+            "ads.example. always_nxdomain 2001:db8::7@5001 ads.example. AAAA IN",
+            "localhost. redirect 192.0.2.7@5002 localhost. A IN",
+            "10.in-addr.arpa. static 192.0.2.7@5003 5.0.0.10.in-addr.arpa. PTR IN",
+            "ok.ads.example. transparent 192.0.2.7@5004 ok.ads.example. A IN",
+            "start of service (unbound 1.26.3).")
+        stream = io.BytesIO("".join(
+            f"Dec 14 19:00:00 unbound[11:0] info: {line}\n" for line in lines).encode())
+        blocked = log.Counter()
+        self.assertEqual(
+            self.capture(lambda: log.relay(stream, "unbound", blocked=blocked)),
+            ["[unbound] INFO  start of service (unbound 1.26.3)."])
+        self.assertEqual(blocked.total, 2)
+
     def test_every_line_of_a_message_is_marked(self):
         self.assertEqual(self.capture(lambda: log.error("one\ntwo")),
                          ["[sdns]    ERROR one", "[sdns]    ERROR two"])

@@ -19,8 +19,12 @@ def read_rss_mib(pid):
     return None
 
 
-def summary(output, rss_mib, cache_mib=None):
-    """One line from "unbound-control stats", which counts since the last call."""
+def summary(output, rss_mib, cache_mib=None, zone_blocks=0):
+    """One line from "unbound-control stats", which counts since the last call.
+
+    zone_blocks is the number of queries a local zone blocked in that time,
+    which Unbound does not count itself.
+    """
     values = {}
     for line in output.splitlines():
         key, _, value = line.partition("=")
@@ -35,7 +39,8 @@ def summary(output, rss_mib, cache_mib=None):
     queries = count("total.num.queries")
     seconds = values.get("time.elapsed", 0)
     hits, misses = count("total.num.cachehits"), count("total.num.cachemiss")
-    blocked = sum(count(f"num.rpz.action.rpz-{action}") for action in BLOCK_ACTIONS)
+    blocked = zone_blocks + sum(count(f"num.rpz.action.rpz-{action}")
+                                for action in BLOCK_ACTIONS)
     share = f"({100 * blocked / queries:.0f}%)" if queries else ""
     # Each field has a width, so that one line reads under the other.  A field
     # with nothing to show stays, as "-".
@@ -45,7 +50,7 @@ def summary(output, rss_mib, cache_mib=None):
         ("blocked", f"{blocked}{share}", 10),
         ("hit", f"{100 * hits / (hits + misses):.0f}%" if hits + misses else "-", 4),
         # Blocked names answer NXDOMAIN too; they are counted above.
-        ("nx", max(0, count("num.answer.rcode.NXDOMAIN")
+        ("nx", max(0, count("num.answer.rcode.NXDOMAIN") - zone_blocks
                    - count("num.rpz.action.rpz-nxdomain")), 5),
         ("fail", count("num.answer.rcode.SERVFAIL"), 4),
         ("limited", count("total.num.queries_ip_ratelimited"), 5),

@@ -13,6 +13,18 @@ _UNBOUND = re.compile(r"^(?:.*? )?unbound\[\d+:[0-9a-f]+\] "
                       r"(fatal error|error|warning|notice|info|debug): (.*)$")
 _LEVELS = {"fatal error": "ERROR", "error": "ERROR", "warning": "WARN",
            "notice": "INFO", "info": "INFO", "debug": "DEBUG"}
+# What "log-local-actions" prints: zone, type, client@port, name, type, class.
+# It is on only to count blocks, so these lines are never written: they name
+# clients.  "inform" zones are left, being lines someone asked Unbound for.
+_LOCAL_ACTION = re.compile(
+    r"^\S+ (deny|refuse|static|transparent|typetransparent|redirect|nodefault|"
+    r"always_[a-z_]+|noview|block_a|truncate) \S+@\d+ ")
+
+
+class Counter:
+    """Written by one thread, read by another."""
+
+    total = 0
 
 
 def _emit(level, msg, tag="sdns"):
@@ -35,17 +47,22 @@ def error(msg):
     _emit("ERROR", msg)
 
 
-def relay(stream, tag, skip=None):
+def relay(stream, tag, skip=None, blocked=None):
     """Log another program's output, a line at a time, until it closes.
 
-    Lines containing skip are dropped.
+    Lines containing skip are dropped, and so are Unbound's reports of local
+    zone answers, after adding those that were blocks to the blocked counter.
     """
     for raw in stream:
         line = raw.decode("utf-8", "replace").rstrip()
         if not line or (skip and skip in line):
             continue
         match = _UNBOUND.match(line)
-        if match:
+        action = match and _LOCAL_ACTION.match(match[2])
+        if action:
+            if action[1] == "always_nxdomain" and blocked:
+                blocked.total += 1
+        elif match:
             _emit(_LEVELS[match[1]], match[2], "unbound")
         else:
             _emit("INFO", line, tag)

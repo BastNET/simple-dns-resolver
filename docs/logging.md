@@ -102,6 +102,12 @@ line covers the time since the previous one:
 | `cache` | Answers/record sets cached now, then the memory they use and their limit |
 | `mem` | Unbound's memory |
 
+Most blocks are Unbound local zones, which it does not count.  To count them it
+is set to report each one (`log-local-actions`).  The container counts the
+reports and discards them: they hold the client address and the name, and are
+never written to the log, at any `LOG_LEVEL`.  This is off when `STATS_INTERVAL`
+is `0` or no blocklist is set.
+
 Totals only: no addresses or names.  The resolver's own health checks are
 included, a handful per interval.
 

@@ -25,6 +25,12 @@ class Summary(unittest.TestCase):
             "stats 5m: q=1500  qps=5.0   blocked=180(12%)   hit=80%  "
             "nx=45    fail=2    limited=7     rec=82ms   mem=153M")
 
+    def test_local_zone_blocks(self):
+        line = stats.summary(OUTPUT.replace("NXDOMAIN=215", "NXDOMAIN=235"), None,
+                             zone_blocks=20)
+        self.assertIn(" blocked=200(13%) ", line)
+        self.assertIn(" nx=45 ", line)
+
     def test_cache_use(self):
         counters = OUTPUT + ("msg.cache.count=2600\nrrset.cache.count=16700\n"
                              "mem.cache.message=1048576\nmem.cache.rrset=2621440\n")

@@ -479,23 +479,30 @@ def t22b_random_update_day_survives_recreation():
 
 @test
 def t22c_periodic_stats():
-    lab.write("lists/a.rpz", zone("n1.bench.test"))
+    # n1 alone becomes an RPZ rule, n3 with its subdomains a local zone.
+    lab.write("lists/a.rpz", zone("n1.bench.test", "n3.bench.test", "*.n3.bench.test"))
     lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.rpz", "STATS_INTERVAL": "60s"})
     for _ in range(5):
         expect(answers("a", RES4), "NXDOMAIN", "blocked")
+        expect(answers("a", RES4, "n3.bench.test"), "NXDOMAIN", "blocked with subdomains")
+        expect(answers("a", RES4, "x.n3.bench.test"), "NXDOMAIN", "a blocked subdomain")
         expect(answers("a", RES4, "n2.bench.test"), "NOERROR", "resolved")
+    answers("a", RES4, "localhost")
     wait_log(RES, "stats 1m:", timeout=90)
     line = next(line for line in logs(RES).splitlines() if "stats 1m:" in line)
     queries = int(re.search(r" q=(\d+)", line)[1])
     assert queries >= 10 and "mem=" in line, line
     missing = int(re.search(r" nx=(\d+)", line)[1])
-    # Past the ten lookups above are health checks, whose names do not exist.
-    assert missing <= queries - 10, "blocked answers counted in nx: " + line
+    # Past the twenty lookups above are health checks, whose names do not exist.
+    assert queries >= 20 and missing <= queries - 20, "blocked answers counted in nx: " + line
     counted = int(re.search(r" blocked=(\d+)\(\d+%\) ", line)[1])
-    assert counted == 5, "queries answered by the blocklist: " + line
+    assert counted == 15, "queries answered by the blocklist: " + line
     cache = re.search(r" cache=(\d+)/(\d+) +[0-9.]+M/\d+M ", line)
     assert cache and int(cache[1]) > 0 and int(cache[2]) > 0, "cache use: " + line
     assert A4 not in line and "bench" not in line, "addresses or names in the stats: " + line
+    log = logs(RES)
+    for private in (A4, "n3.bench.test", "localhost.", "always_nxdomain"):
+        assert private not in log, f"{private} was logged"
 
 
 @test

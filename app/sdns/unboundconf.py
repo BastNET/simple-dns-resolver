@@ -59,6 +59,9 @@ def render(config, sizing, *, blocking, listen_v6, query_v6, control_socket=CONT
         ("statistics-interval", "0"),
         # Response code counts for the periodic stats line.
         ("extended-statistics", "yes" if config.stats_interval else "no"),
+        # Unbound counts RPZ blocks but not local zone ones, so it reports each
+        # and log.relay counts and discards the reports.
+        ("log-local-actions", "yes" if blocking and config.stats_interval else "no"),
         ("verbosity", config.log_level),
 
         ("port", "53"),
