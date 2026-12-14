@@ -16,6 +16,40 @@ docker compose logs -f
 **`ALLOW` is required**: it says who may query.  The container does not start
 without it, and an empty value blocks everyone.
 
+## Setting up a new node
+
+On a fresh Debian host, as root:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/BastNET/simple-dns-resolver/main/scripts/setup-node.sh && bash setup-node.sh
+```
+
+[scripts/setup-node.sh](scripts/setup-node.sh) asks first, then runs unattended:
+
+| Question | Empty answer |
+|---|---|
+| SSH public key for root | SSH stays as it is.  With a key, password logins are turned off for every user |
+| Name for DoT and DoH | Plain DNS only |
+| Who may query (`ALLOW`) | **Everyone** (`0.0.0.0/0`, IPv4) |
+| `CLUSTER_SECRET` | One node |
+| `CLUSTER_PEERS`, asked if there is a secret | The addresses the name resolves to |
+
+It installs Docker and starts the published image from `/root/sdns` with the two
+HaGeZi threat lists, and sets up:
+
+* **Firewall** (`ufw`, IPv4 only): 53, 80, 443 and 853 open, SSH on 22 rate
+  limited; also CrowdSec.
+* **Updates**: Debian's automatic upgrades, and a new image is pulled daily
+  between 04:00 and 05:00 UTC.
+* **Reboots**: only when an update needs one, on a day picked for the host
+  (1st to 14th) or two weeks after it, within 6 hours of midnight UTC.
+* **Host**: UTC, `systemd-timesyncd`, swap, and port 53 freed from
+  `systemd-resolved`.
+
+Run again, it keeps `/root/sdns/.env` and the reboot day but writes
+`docker-compose.yml` anew.  Keep your SSH session open until a second login
+works.  A provider's own firewall has to allow the same ports.
+
 ## Settings
 
 | Variable | Default | |
@@ -30,6 +64,7 @@ without it, and an empty value blocks everyone.
 | `AUTO_UPDATE_DAY` | random | Day of month, 1 to 28, for package updates |
 | `TLS_DOMAIN` | empty | Turns on DNS-over-TLS and DNS-over-HTTPS for this name |
 | `CLUSTER_SECRET` | empty | Shared by the nodes of `TLS_DOMAIN`; at least 32 characters |
+| `CLUSTER_PEERS` | the addresses of `TLS_DOMAIN` | All nodes' IP addresses, for a name that [answers by location](#answers-by-location-geodns) |
 | `ACME_SERVER` | Let's Encrypt | `staging`, or the directory URL of another ACME authority |
 
 Fixed on purpose: DNSSEC validation, cache prefetch, TCP, and a 1232 byte UDP
