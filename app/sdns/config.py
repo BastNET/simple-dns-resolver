@@ -117,23 +117,23 @@ def load(env):
 
     # For the allowlists, "unset" and "set but empty" differ: an operator who
     # sets an empty list gets the closed result, never a public resolver.
-    # Naming hosts means "only these", so the public default no longer applies.
+    # Restricting any of the three means "only what is listed": the public
+    # default then applies to nothing.
     hosts = parse_hostnames(env.get("ALLOWLIST_HOSTNAMES", ""))
-    default_v4, default_v6 = ("", "") if hosts else ("0.0.0.0/0", "::/0")
-    allow_v4 = parse_cidrs("ALLOWLIST_IPV4", env.get("ALLOWLIST_IPV4", default_v4), 4)
-    allow_v6 = parse_cidrs("ALLOWLIST_IPV6", env.get("ALLOWLIST_IPV6", default_v6), 6)
+    listed_v4 = parse_cidrs("ALLOWLIST_IPV4", env.get("ALLOWLIST_IPV4", ""), 4)
+    listed_v6 = parse_cidrs("ALLOWLIST_IPV6", env.get("ALLOWLIST_IPV6", ""), 6)
+    restricted = bool(hosts) or any(
+        ranges and everyone not in ranges
+        for ranges, everyone in ((listed_v4, "0.0.0.0/0"), (listed_v6, "::/0")))
+    # A list that is set, even to nothing, is taken as written.
+    allow_v4 = listed_v4 if "ALLOWLIST_IPV4" in env or restricted else ("0.0.0.0/0",)
+    allow_v6 = listed_v6 if "ALLOWLIST_IPV6" in env or restricted else ("::/0",)
     public_v4 = "0.0.0.0/0" in allow_v4
     public_v6 = "::/0" in allow_v6
-    if public_v4 != public_v6:
-        open_family, other = ("IPv4", "IPv6") if public_v4 else ("IPv6", "IPv4")
-        warnings.append(
-            f"{other} is restricted but {open_family} is open to everyone; "
-            f"set ALLOWLIST_{open_family.upper()} too if that is not intended"
-        )
-
-    if hosts and (public_v4 or public_v6):
-        warnings.append("ALLOWLIST_HOSTNAMES has no effect on a protocol that is open to "
-                        "everyone")
+    if public_v4 != public_v6 and restricted:
+        open_family = "IPv4" if public_v4 else "IPv6"
+        warnings.append(f"{open_family} is open to everyone although other access is "
+                        "restricted")
 
     max_qps = parse_int("MAX_QPS", get("MAX_QPS", "100"), 0, 1_000_000)
     if max_qps == 0:

@@ -35,12 +35,20 @@ class Allowlist(unittest.TestCase):
         self.assertEqual(c.allow_v4, ())
         self.assertEqual(unboundconf.access_control(c)["0.0.0.0/0"], "deny")
 
-    def test_families_are_independent_and_half_open_warns(self):
+    def test_restricting_one_list_closes_everything_not_listed(self):
         c = config.load({"ALLOWLIST_IPV4": "192.0.2.0/24"})
-        rules = unboundconf.access_control(c)
-        self.assertEqual(rules["0.0.0.0/0"], "deny")
-        self.assertEqual(rules["192.0.2.0/24"], "allow")
-        self.assertEqual(rules["::/0"], "allow")
+        self.assertEqual((c.allow_v4, c.allow_v6, c.warnings), (("192.0.2.0/24",), (), ()))
+        self.assertEqual(unboundconf.access_control(c)["::/0"], "deny")
+        c = config.load({"ALLOWLIST_IPV6": "2001:db8::/32"})
+        self.assertEqual((c.allow_v4, c.allow_v6), ((), ("2001:db8::/32",)))
+
+    def test_listing_everyone_does_not_restrict_the_other_family(self):
+        c = config.load({"ALLOWLIST_IPV4": "0.0.0.0/0"})
+        self.assertEqual((c.allow_v6, c.warnings), (("::/0",), ()))
+
+    def test_explicitly_open_family_next_to_a_restricted_one_warns(self):
+        c = config.load({"ALLOWLIST_IPV4": "192.0.2.0/24", "ALLOWLIST_IPV6": "::/0"})
+        self.assertEqual(c.allow_v6, ("::/0",))
         self.assertIn("IPv6 is open to everyone", c.warnings[0])
 
 

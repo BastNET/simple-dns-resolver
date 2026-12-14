@@ -56,7 +56,7 @@ def t01_default_public_resolver():
 
 @test
 def t02_ipv4_only_allowlist():
-    lab.resolver({"ALLOWLIST_IPV4": f"{A4}/32", "ALLOWLIST_IPV6": ""})
+    lab.resolver({"ALLOWLIST_IPV4": f"{A4}/32"})
     expect(answers("a", RES4), "NOERROR", "allowed v4")
     expect(answers("b", RES4), "TIMEOUT", "other v4")
     expect(answers("a", RES6), "TIMEOUT", "v6 closed")
@@ -65,7 +65,7 @@ def t02_ipv4_only_allowlist():
 
 @test
 def t03_ipv6_only_allowlist():
-    lab.resolver({"ALLOWLIST_IPV4": "", "ALLOWLIST_IPV6": f"{A6}/128"})
+    lab.resolver({"ALLOWLIST_IPV6": f"{A6}/128"})
     expect(answers("a", RES6), "NOERROR", "allowed v6")
     expect(answers("b", RES6), "TIMEOUT", "other v6")
     expect(answers("a", RES4), "TIMEOUT", "v4 closed")

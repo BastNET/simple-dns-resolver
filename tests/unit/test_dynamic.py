@@ -22,7 +22,7 @@ class Settings(unittest.TestCase):
                          "ALLOWLIST_IPV4": "192.0.2.0/24"})
         self.assertEqual(c.allow_v4, ("192.0.2.0/24",))
         c = config.load({"ALLOWLIST_HOSTNAMES": "h.example.com", "ALLOWLIST_IPV4": "0.0.0.0/0"})
-        self.assertIn("no effect", " ".join(c.warnings))
+        self.assertIn("IPv4 is open to everyone", " ".join(c.warnings))
 
     def test_invalid(self):
         for value in ["1.2.3.4", "host", "a b.example", "h.example.com/32",

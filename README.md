@@ -38,11 +38,13 @@ the variable.
 
 ### Access control
 
-Clients outside the allowlists get **no answer** (dropped, not refused, so the
-server cannot be used for reflection).  The two families are independent:
-setting only `ALLOWLIST_IPV4` leaves IPv6 open to everyone, and the log warns
-about it.  Set a list to empty to close that family.  Loopback is always
-allowed for the health check.
+With none of the three set, everyone is allowed.  **Restrict any one of them
+and only what you list is allowed**: `ALLOWLIST_IPV4=203.0.113.5` alone also
+closes IPv6.  To keep one protocol public, say so (`ALLOWLIST_IPV6=::/0`); the
+log warns about it.
+
+Everyone else gets **no answer** (dropped, not refused, so the server cannot be
+used for reflection).  Loopback is always allowed for the health check.
 
 ### Allowing a dynamic DNS name
 
@@ -50,8 +52,7 @@ allowed for the health check.
 ALLOWLIST_HOSTNAMES=home.example.com/64
 ```
 
-* **Setting it closes the resolver**: the two IP allowlists then default to
-  nobody instead of everyone.  Ranges you do set are allowed as well.
+* Only the name and any ranges you also list are allowed.
 * The name's A and AAAA records are looked up through this resolver every 60
   seconds; a change is applied without a restart.  Allow for the record's TTL
   and your DDNS client's delay.  Until then a new address is locked out and the
