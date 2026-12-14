@@ -432,8 +432,18 @@ class Supervisor:
             self.serving = previous
             self.write_config()
             return
-        # Ports and keys are only read at startup.
-        log.info("tls: restarting Unbound to load the certificate")
+        if previous:
+            # The ports are open already, and fast_reload reads the new files
+            # while queries go on being answered.
+            ok, output = self.control("fast_reload")
+            if ok and "ok" in output.split():
+                days = certificate.days_left(self.certificate)
+                log.info(f"tls: the new certificate is live, without a restart; "
+                         f"valid for {days or 0:.0f} more days")
+                return
+            log.error(f"tls: reload failed: {output}; restarting Unbound instead")
+        else:
+            log.info("tls: restarting Unbound to open the DoT and DoH ports")
         self.stop_unbound()
         self.start_unbound()
         if self.wait_until_ready():

@@ -84,7 +84,9 @@ CLUSTER_SECRET=<openssl rand -hex 32>    # the same on every node; not needed fo
 The container gets a certificate from Let's Encrypt itself, renews it, and then
 answers DNS-over-TLS on port 853 and DNS-over-HTTPS on
 `https://resolve.example.com/dns-query` (port 443).  Plain DNS works from the
-start, also while there is no certificate yet.  `ALLOW` and `MAX_QPS` apply to
+start, also while there is no certificate yet.  The first certificate restarts
+Unbound once, to open the two ports; a renewed one is loaded while queries go on
+being answered.  `ALLOW` and `MAX_QPS` apply to
 both.  Setting `TLS_DOMAIN` accepts the authority's terms of service.
 
 **Needed:** every address of the name (A and AAAA) is a node, and ports 80, 443

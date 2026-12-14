@@ -641,7 +641,8 @@ TLS_NAME, PEBBLE, RES_B = "tls.bench.test", "172.31.53.5", "172.31.53.101"
 CERT_OF = r"""
 import hashlib, socket, ssl, sys
 context = ssl._create_unverified_context()
-with socket.create_connection((sys.argv[1], 853), 5) as raw:
+port = int(sys.argv[3]) if len(sys.argv) > 3 else 853
+with socket.create_connection((sys.argv[1], port), 5) as raw:
     with context.wrap_socket(raw, server_hostname=sys.argv[2]) as tls:
         print(hashlib.sha256(tls.getpeercert(True)).hexdigest())
 """
@@ -697,8 +698,33 @@ def tls_node(name, address, source, volume=None, **env):
     wait_log(name, "health: OK")
 
 
-def served(address):
-    return lab.run("a", "python3", "-", address, TLS_NAME, stdin=CERT_OF).stdout.strip()
+def served(address, port=853):
+    return lab.run("a", "python3", "-", address, TLS_NAME, str(port),
+                   stdin=CERT_OF).stdout.strip()
+
+
+# Put another certificate where the node's own is, as a renewal does.
+REPLACE_CERTIFICATE = r"""
+import datetime, glob, sys
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from sdns.certificate import Certificate
+active = glob.glob("/var/lib/sdns/acme/*/active")[0]
+key = ec.generate_private_key(ec.SECP256R1())
+name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, sys.argv[1])])
+now = datetime.datetime.now(datetime.timezone.utc)
+chain = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+         .public_key(key.public_key()).serial_number(x509.random_serial_number())
+         .not_valid_before(now).not_valid_after(now + datetime.timedelta(days=30))
+         .sign(key, hashes.SHA256()))
+holder = Certificate(sys.argv[1], "https://ca.invalid", "/nowhere")
+holder.active, holder.chain, holder.key = active, active + "/fullchain.pem", active + "/privkey.pem"
+holder.install(chain.public_bytes(serialization.Encoding.PEM).decode(),
+               key.private_bytes(serialization.Encoding.PEM,
+                                 serialization.PrivateFormat.PKCS8,
+                                 serialization.NoEncryption()).decode())
+"""
 
 
 @test
@@ -760,6 +786,18 @@ def t28_certificates_are_issued_shared_and_guarded():
         done = int(re.search(r"Queries completed:\s+(\d+)", out)[1])
         print(f"      DoT with MAX_QPS=20: {done} of {sent} answered")
         assert done / sent < 0.5, f"the rate limit does not apply to DoT: {done}/{sent}"
+
+        # What a renewal relies on: fast_reload alone serves the new files.
+        before = served(RES4), served(RES4, 443)
+        assert before[0] and before[0] == before[1], before
+        result = docker("exec", "-i", "--user", "unbound",
+                        nodes[0], "python3", "-", TLS_NAME, stdin=REPLACE_CERTIFICATE)
+        assert result.returncode == 0, result.stderr
+        out = docker("exec", nodes[0], "unbound-control", "-c", "/run/sdns/unbound.conf",
+                     "fast_reload").stdout
+        assert "ok" in out, out
+        after = served(RES4), served(RES4, 443)
+        assert after[0] != before[0] and after[0] == after[1], (before, after)
     finally:
         remove(*nodes, "sdns-it-pebble")
         docker("volume", "rm", "-f", volume)
