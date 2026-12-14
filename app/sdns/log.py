@@ -1,4 +1,7 @@
-"""Every line the container logs: time, [program], level, message."""
+"""Every line the container logs: time, [program], level, message.
+
+Program and level are padded, so that the messages line up.
+"""
 
 import re
 import subprocess
@@ -16,7 +19,7 @@ def _emit(level, msg, tag="sdns"):
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     for line in str(msg).splitlines() or [""]:
         # One write, so that lines from two threads do not run together.
-        sys.stderr.write(f"{stamp} [{tag}] {level} {line}\n")
+        sys.stderr.write(f"{stamp} {f'[{tag}]':<9} {level:<5} {line}\n")
     sys.stderr.flush()
 
 

@@ -313,7 +313,7 @@ removed.  To be able to go back, note the digest you are running (`docker images
 Every line in `docker logs` has one form, whichever program wrote it:
 
 ```
-2026-12-14T15:02:16+0000 [unbound] INFO start of service (unbound 1.26.3).
+2026-12-14T15:02:16+0000 [unbound] INFO  start of service (unbound 1.26.3).
 ```
 
 Time, program (`sdns`, `unbound`, `apt` or `certbot`), level (`INFO`, `WARN`,
@@ -329,14 +329,15 @@ Every `STATS_INTERVAL` one line goes to `docker logs`, covering the time since
 the previous one:
 
 ```
-stats 5m: q=1500 qps=5.0 hit=80% nx=45 fail=2 limited=7 rec=82ms cache=2600/16700 3.5M/16M mem=153M
+stats 5m: q=1500  qps=5.0   blocked=180(12%)   hit=80%  nx=45    fail=2    limited=7     rec=82ms   cache=2600/16700  3.5M/16M  mem=153M
 ```
 
 | | |
 |---|---|
 | `q`, `qps` | Queries, and queries per second |
+| `blocked` | Queries the blocklists answered, and their share of all queries |
 | `hit` | Answered from the cache or the blocklist |
-| `nx` | NXDOMAIN answers: **blocked names** and names that do not exist (Unbound does not count blocks separately) |
+| `nx` | NXDOMAIN answers for names that do not exist; blocked names are not included |
 | `fail` | SERVFAIL answers |
 | `limited` | Queries over `MAX_QPS` |
 | `rec` | Average recursion time, for answers that were not cached |

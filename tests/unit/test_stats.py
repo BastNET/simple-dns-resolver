@@ -8,8 +8,12 @@ total.num.cachehits=1200
 total.num.cachemiss=300
 total.num.queries_ip_ratelimited=7
 total.recursion.time.avg=0.082010
-num.answer.rcode.NXDOMAIN=45
+num.answer.rcode.NXDOMAIN=215
 num.answer.rcode.SERVFAIL=2
+num.rpz.action.rpz-nxdomain=170
+num.rpz.action.rpz-nodata=8
+num.rpz.action.rpz-drop=2
+num.rpz.action.rpz-passthru=40
 time.elapsed=300.004
 """
 
@@ -18,17 +22,26 @@ class Summary(unittest.TestCase):
     def test_line(self):
         self.assertEqual(
             stats.summary(OUTPUT, 153),
-            "stats 5m: q=1500 qps=5.0 hit=80% nx=45 fail=2 limited=7 rec=82ms mem=153M")
+            "stats 5m: q=1500  qps=5.0   blocked=180(12%)   hit=80%  "
+            "nx=45    fail=2    limited=7     rec=82ms   mem=153M")
 
     def test_cache_use(self):
         counters = OUTPUT + ("msg.cache.count=2600\nrrset.cache.count=16700\n"
                              "mem.cache.message=1048576\nmem.cache.rrset=2621440\n")
-        self.assertIn(" rec=82ms cache=2600/16700 3.5M/16M mem=153M",
+        self.assertIn(" rec=82ms   cache=2600/16700  3.5M/16M  mem=153M",
                       stats.summary(counters, 153, 16))
 
     def test_idle_or_unknown(self):
         self.assertEqual(stats.summary("time.elapsed=300\nhistogram=x\n", None),
-                         "stats 5m: q=0 qps=0.0 nx=0 fail=0 limited=0")
+                         "stats 5m: q=0     qps=0.0   blocked=0          hit=-    "
+                         "nx=0     fail=0    limited=0     rec=-")
+
+    def test_fields_line_up(self):
+        busy = stats.summary(OUTPUT.replace("=1500", "=61000"), 213, 16)
+        quiet = stats.summary("time.elapsed=300\n", 68, 16)
+        for name in ("qps=", "blocked=", "hit=", "nx=", "fail=", "limited=", "rec=", "mem="):
+            with self.subTest(name):
+                self.assertEqual(busy.index(name), quiet.index(name))
 
     def test_setting(self):
         def interval(value):

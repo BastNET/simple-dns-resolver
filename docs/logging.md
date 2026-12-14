@@ -35,22 +35,22 @@ were provoked in a second run and added here.
 `LOG_LEVEL=0`:
 
 ```
-[sdns] INFO rate limit: per client IP (not a server total), 4 queries/s with a valid DNS cookie, 2 without; UDP responses capped at 1232 bytes
-[sdns] INFO unbound: starting version 1.26.3-0+deb13u1
-[unbound] INFO start of service (unbound 1.26.3).
-[sdns] INFO ready: listening on port 53, UDP and TCP
-[sdns] INFO health: OK (resolving)
-[sdns] INFO stats 1m: q=65 qps=1.1 hit=91% nx=3 fail=0 limited=55 rec=44ms mem=111M
+[sdns]    INFO  rate limit: per client IP (not a server total), 4 queries/s with a valid DNS cookie, 2 without; UDP responses capped at 1232 bytes
+[sdns]    INFO  unbound: starting version 1.26.3-0+deb13u1
+[unbound] INFO  start of service (unbound 1.26.3).
+[sdns]    INFO  ready: listening on port 53, UDP and TCP
+[sdns]    INFO  health: OK (resolving)
+[sdns]    INFO  stats 1m: q=65    qps=1.1   blocked=0(0%)      hit=91%  nx=3     fail=0    limited=55    rec=44ms   mem=111M
 ```
 
 `LOG_LEVEL=1` adds:
 
 ```
-[unbound] INFO init module 0: validator
-[unbound] INFO init module 1: iterator
-[unbound] INFO ip_ratelimit exceeded 192.0.2.7 2 over-the-limit.example.com. IN A
+[unbound] INFO  init module 0: validator
+[unbound] INFO  init module 1: iterator
+[unbound] INFO  ip_ratelimit exceeded 192.0.2.7 2 over-the-limit.example.com. IN A
 [unbound] ERROR ssl handshake failed: channel closed
-[unbound] INFO ssl handshake failed 192.0.2.7 port 59652
+[unbound] INFO  ssl handshake failed 192.0.2.7 port 59652
 [unbound] ERROR ssl handshake failed crypto error:0A000418:SSL routines::tlsv1 alert unknown ca
 ```
 
@@ -61,11 +61,11 @@ it stops.
 lines in all for this traffic, against 44 at level 1):
 
 ```
-[unbound] INFO resolving example.com. A IN
-[unbound] INFO response for example.com. A IN
-[unbound] INFO reply from <example.com.> 172.64.32.162#53
-[unbound] INFO query response was ANSWER
-[unbound] INFO validation success example.com. A IN
+[unbound] INFO  resolving example.com. A IN
+[unbound] INFO  response for example.com. A IN
+[unbound] INFO  reply from <example.com.> 172.64.32.162#53
+[unbound] INFO  query response was ANSWER
+[unbound] INFO  validation success example.com. A IN
 ```
 
 ### Other lines with addresses
@@ -87,14 +87,15 @@ Every `STATS_INTERVAL` (default `5m`, at least `60s`, `0` turns it off) one
 line covers the time since the previous one:
 
 ```
-[sdns] INFO stats 5m: q=1500 qps=5.0 hit=80% nx=45 fail=2 limited=7 rec=82ms cache=2600/16700 3.5M/16M mem=153M
+[sdns]    INFO  stats 5m: q=1500  qps=5.0   blocked=180(12%)   hit=80%  nx=45    fail=2    limited=7     rec=82ms   cache=2600/16700  3.5M/16M  mem=153M
 ```
 
 | | |
 |---|---|
 | `q`, `qps` | Queries, and queries per second |
+| `blocked` | Queries the blocklists answered, and their share of all queries |
 | `hit` | Answered from the cache or the blocklist |
-| `nx` | NXDOMAIN answers: blocked names and names that do not exist (Unbound does not count blocks separately) |
+| `nx` | NXDOMAIN answers for names that do not exist; blocked names are not included |
 | `fail` | SERVFAIL answers |
 | `limited` | Queries over the rate limit |
 | `rec` | Average recursion time, for answers that were not cached |
@@ -158,20 +159,20 @@ server:
 It prints even at `LOG_LEVEL=0`, **for every thread**, also idle ones:
 
 ```
-[unbound] INFO server stats for thread 6: 80 queries, 79 answers from cache, 1 recursions, 0 prefetch, 0 rejected by ip ratelimiting
-[unbound] INFO server stats for thread 6: requestlist max 0 avg 0 exceeded 0 jostled 0
-[unbound] INFO average recursion processing time 0.014907 sec
-[unbound] INFO histogram of recursion processing times
-[unbound] INFO [25%]=0 median[50%]=0 [75%]=0
-[unbound] INFO lower(secs) upper(secs) recursions
-[unbound] INFO    0.008192    0.016384 1
+[unbound] INFO  server stats for thread 6: 80 queries, 79 answers from cache, 1 recursions, 0 prefetch, 0 rejected by ip ratelimiting
+[unbound] INFO  server stats for thread 6: requestlist max 0 avg 0 exceeded 0 jostled 0
+[unbound] INFO  average recursion processing time 0.014907 sec
+[unbound] INFO  histogram of recursion processing times
+[unbound] INFO  [25%]=0 median[50%]=0 [75%]=0
+[unbound] INFO  lower(secs) upper(secs) recursions
+[unbound] INFO     0.008192    0.016384 1
 ```
 
 **It clears the counters, so the statistics line then reads wrong.**  In the run
 above, with those 80 lookups, the resolver's own line came out as:
 
 ```
-[sdns] INFO stats 1m: q=0 qps=0.0 nx=1 fail=0 limited=0 mem=68M
+[sdns]    INFO  stats 1m: q=0     qps=0.0   blocked=0          hit=-    nx=1     fail=0    limited=0     rec=-      mem=68M
 ```
 
 Set `STATS_INTERVAL=0` if you use it.  The related `statistics-cumulative` and

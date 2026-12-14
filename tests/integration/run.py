@@ -61,8 +61,8 @@ def t01_default_public_resolver():
                  "IPv4 allow 0.0.0.0/0", "IPv6 allow ::/0", "200 queries/s with a valid DNS cookie, 100 without",
                  "config: unbound-checkconf: no errors"):
         assert text in log, text
-    assert "[unbound] WARN" not in log, "unbound warnings at startup"
-    assert "[unbound] INFO start of service" in log, "unbound messages in the common format"
+    assert "[unbound] WARN " not in log, "unbound warnings at startup"
+    assert "[unbound] INFO  start of service" in log, "unbound messages in the common format"
     assert " unbound[" not in log, "an unbound line in its own format"
     ps = docker("top", RES, "-o", "pid,user,comm").stdout
     users = [line.split()[1] for line in ps.splitlines()[1:] if line.split()[2] == "unbound"]
@@ -487,9 +487,13 @@ def t22c_periodic_stats():
     wait_log(RES, "stats 1m:", timeout=90)
     line = next(line for line in logs(RES).splitlines() if "stats 1m:" in line)
     queries = int(re.search(r" q=(\d+)", line)[1])
-    blocked = int(re.search(r" nx=(\d+)", line)[1])
-    assert queries >= 10 and blocked >= 5 and "mem=" in line, line
-    cache = re.search(r" cache=(\d+)/(\d+) [0-9.]+M/\d+M ", line)
+    assert queries >= 10 and "mem=" in line, line
+    missing = int(re.search(r" nx=(\d+)", line)[1])
+    # Past the ten lookups above are health checks, whose names do not exist.
+    assert missing <= queries - 10, "blocked answers counted in nx: " + line
+    counted = int(re.search(r" blocked=(\d+)\(\d+%\) ", line)[1])
+    assert counted == 5, "queries answered by the blocklist: " + line
+    cache = re.search(r" cache=(\d+)/(\d+) +[0-9.]+M/\d+M ", line)
     assert cache and int(cache[1]) > 0 and int(cache[2]) > 0, "cache use: " + line
     assert A4 not in line and "bench" not in line, "addresses or names in the stats: " + line
 

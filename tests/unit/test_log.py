@@ -26,11 +26,11 @@ class Format(unittest.TestCase):
             b"Dec 14 14:38:20 unbound[11:0] fatal error: could not open ports\n"
             b"a line in no known form\n\n")
         self.assertEqual(self.capture(lambda: log.relay(stream, "unbound")), [
-            "[unbound] INFO init module 0: respip",
+            "[unbound] INFO  init module 0: respip",
             "[unbound] ERROR ssl handshake failed",
-            "[unbound] WARN so-rcvbuf not granted",
+            "[unbound] WARN  so-rcvbuf not granted",
             "[unbound] ERROR could not open ports",
-            "[unbound] INFO a line in no known form"])
+            "[unbound] INFO  a line in no known form"])
 
     def test_lines_to_skip_are_dropped(self):
         stream = io.BytesIO(
@@ -42,10 +42,10 @@ class Format(unittest.TestCase):
 
     def test_every_line_of_a_message_is_marked(self):
         self.assertEqual(self.capture(lambda: log.error("one\ntwo")),
-                         ["[sdns] ERROR one", "[sdns] ERROR two"])
+                         ["[sdns]    ERROR one", "[sdns]    ERROR two"])
 
     def test_a_command_s_output_and_status(self):
         status = []
         lines = self.capture(lambda: status.append(log.run(
             [sys.executable, "-c", "import sys; print('out'); sys.exit(3)"], "apt")))
-        self.assertEqual((lines, status), (["[apt] INFO out"], [3]))
+        self.assertEqual((lines, status), (["[apt]     INFO  out"], [3]))
