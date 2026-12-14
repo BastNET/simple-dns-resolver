@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import blocklist, dynamic, health, log, merge, pkgupdate, resources, unboundconf
+from . import blocklist, dynamic, health, log, merge, pkgupdate, resources, stats, unboundconf
 from .config import ConfigError, load, redact
 
 BLOCKLIST_DIR = f"{unboundconf.STATE_DIR}/blocklist"
@@ -54,6 +54,7 @@ class Supervisor:
         self.hostnames = None
         self.next_resolve = now
         self.update_day = config.update_day
+        self.next_stats = None
 
     # -- setup ---------------------------------------------------------
 
@@ -347,6 +348,14 @@ class Supervisor:
         self.healthy = healthy
         self.next_health = time.monotonic() + (HEALTH_EVERY if healthy else 10)
 
+    def report_stats(self):
+        ok, output = self.control("stats")  # also resets the counters
+        if ok:
+            log.info(stats.summary(output, stats.read_rss_mib(self.unbound.pid)))
+        else:
+            log.warn(f"stats: unavailable: {output}")
+        self.next_stats = time.monotonic() + self.config.stats_interval
+
     # -- main loop -----------------------------------------------------
 
     def on_signal(self, number, _frame):
@@ -378,6 +387,8 @@ class Supervisor:
         self.start_unbound()
         if self.wait_until_ready():
             log.info("ready: listening on port 53, UDP and TCP")
+        if self.config.stats_interval:
+            self.next_stats = time.monotonic() + self.config.stats_interval
         status = 0
         while not self.stopping:
             if self.unbound.poll() is not None:
@@ -389,6 +400,8 @@ class Supervisor:
                 self.refresh_hostnames()
             if time.monotonic() >= self.next_health:
                 self.report_health()
+            if self.next_stats and time.monotonic() >= self.next_stats:
+                self.report_stats()
             time.sleep(0.5)
         log.info("shutdown: stopping")
         if self.job:

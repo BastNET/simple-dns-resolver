@@ -75,7 +75,7 @@ class ExampleFile(unittest.TestCase):
             # As docker compose reads it: the comment dropped, "" meaning empty.
             env = {name: value.strip('"') for name, value in re.findall(
                 r'^([A-Z0-9_]+)=(""|[^\s#"]+)(?:\s+#.*)?$', handle.read(), re.M)}
-        self.assertEqual(len(env), 8, "a setting line compose would misread")
+        self.assertEqual(len(env), 9, "a setting line compose would misread")
         self.assertIn("ALLOW", env)
         self.assertEqual(config.load(env), load({"ALLOW": ""}))
 

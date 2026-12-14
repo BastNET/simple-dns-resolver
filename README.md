@@ -26,6 +26,7 @@ without it, and an empty value blocks everyone.
 | `BLOCKLIST_UPDATE_INTERVAL` | `12h` | `s`, `m`, `h`, `d`; minimum `60s` |
 | `WORKERS` | `auto` | Unbound threads |
 | `LOG_LEVEL` | `1` | Unbound verbosity, 0 to 5 |
+| `STATS_INTERVAL` | `5m` | How often to log a summary line; minimum `60s`, `0` off |
 | `AUTO_UPDATE_DAY` | random | Day of month, 1 to 28, for package updates |
 
 Fixed on purpose: DNSSEC validation, cache prefetch, TCP, and a 1232 byte UDP
@@ -241,6 +242,28 @@ docker compose pull && docker compose up -d
 with `image:` in `docker-compose.yml` set to the published name and `build:`
 removed.  To be able to go back, note the digest you are running (`docker images
 --digests`) and set `image: name@sha256:...`.
+
+## Statistics
+
+Every `STATS_INTERVAL` one line goes to `docker logs`, covering the time since
+the previous one:
+
+```
+stats 5m: q=1500 qps=5.0 hit=80% nx=45 fail=2 limited=7 rec=82ms mem=153M
+```
+
+| | |
+|---|---|
+| `q`, `qps` | Queries, and queries per second |
+| `hit` | Answered from the cache or the blocklist |
+| `nx` | NXDOMAIN answers: **blocked names** and names that do not exist (Unbound does not count blocks separately) |
+| `fail` | SERVFAIL answers |
+| `limited` | Queries over `MAX_QPS` |
+| `rec` | Average recursion time, for answers that were not cached |
+| `mem` | Unbound's memory |
+
+Totals only: no client addresses or query names.  The resolver's own health
+checks are included, a handful per interval.
 
 ## Health
 

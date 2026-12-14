@@ -26,6 +26,7 @@ class Config:
     workers: object  # int, or None for automatic
     log_level: int
     update_day: object  # 1-28, or None to have one picked at random
+    stats_interval: int = 300  # seconds, 0 for none
     warnings: tuple = ()
     allow_hosts: tuple = ()  # ((name, IPv6 prefix length), ...)
 
@@ -67,13 +68,13 @@ def parse_int(name, value, low, high):
     return int(value)
 
 
-def parse_interval(value):
+def parse_interval(name, value):
     match = re.fullmatch(r"([0-9]{1,6})([smhd])", value)
     if not match:
-        raise ConfigError(f"BLOCKLIST_UPDATE_INTERVAL: expected e.g. 30m, 12h or 1d, got {value!r}")
+        raise ConfigError(f"{name}: expected e.g. 30m, 12h or 1d, got {value!r}")
     seconds = int(match[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[match[2]]
     if seconds < 60:
-        raise ConfigError("BLOCKLIST_UPDATE_INTERVAL: the minimum is 60s")
+        raise ConfigError(f"{name}: the minimum is 60s")
     return seconds
 
 
@@ -135,12 +136,15 @@ def load(env):
 
     workers = get("WORKERS", "auto").lower()
     day = get("AUTO_UPDATE_DAY", "")
+    stats = get("STATS_INTERVAL", "5m")
     return Config(
         allow_v4=allow_v4,
         allow_v6=allow_v6,
         max_qps=max_qps,
         blocklist_urls=parse_urls(env.get("BLOCKLIST_URLS", "")),
-        blocklist_interval=parse_interval(get("BLOCKLIST_UPDATE_INTERVAL", "12h")),
+        blocklist_interval=parse_interval(
+            "BLOCKLIST_UPDATE_INTERVAL", get("BLOCKLIST_UPDATE_INTERVAL", "12h")),
+        stats_interval=0 if stats == "0" else parse_interval("STATS_INTERVAL", stats),
         workers=None if workers == "auto" else parse_int("WORKERS", workers, 1, 64),
         log_level=parse_int("LOG_LEVEL", get("LOG_LEVEL", "1"), 0, 5),
         update_day=parse_int("AUTO_UPDATE_DAY", day, 1, 28) if day else None,

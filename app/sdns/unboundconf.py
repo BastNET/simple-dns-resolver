@@ -51,7 +51,8 @@ def render(config, sizing, *, blocking, listen_v6, query_v6, control_socket=CONT
         ("log-queries", "no"),
         ("log-replies", "no"),
         ("statistics-interval", "0"),
-        ("extended-statistics", "no"),
+        # Response code counts for the periodic stats line.
+        ("extended-statistics", "yes" if config.stats_interval else "no"),
         ("verbosity", config.log_level),
 
         ("port", "53"),

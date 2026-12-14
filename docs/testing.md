@@ -32,6 +32,7 @@ are additions).
 | 21 | Missed schedule | Update at start after "downtime" |
 | 22 | Failed update | Resolver unaffected |
 | 22b | Random update day | Picked once, the same after the container is recreated |
+| 22c | Periodic stats | A line with the counts appears; no addresses or names in it |
 | 23 | Shutdown | Clean exit status 0 in under 5 s |
 | 24 | Published ports | Answers through `-p`, Docker health |
 | 25 | Worst-case memory | 122,000 blocked names and full cache: two reloads, then a real full upgrade; nothing killed (peak about 500 of 512 MiB, including reclaimable file cache) |
