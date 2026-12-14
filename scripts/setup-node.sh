@@ -5,6 +5,11 @@ export DEBIAN_FRONTEND=noninteractive
 env_file=/root/sdns/.env
 
 # Ask first, so the rest runs unattended.  An existing .env is kept.
+read -rp "SSH public key for root, to turn password logins off (empty: leave as is): " ssh_key < /dev/tty
+if [ -n "$ssh_key" ] && ! { [[ $ssh_key =~ ^(ssh-|ecdsa-|sk-) ]] && ssh-keygen -l -f - <<< "$ssh_key" >/dev/null 2>&1; }; then
+    echo "That is not an SSH public key.  It is the one line in a .pub file." >&2
+    exit 1
+fi
 if [ ! -f "$env_file" ]; then
     read -rp "Name for DoT and DoH (empty: plain DNS only): " domain < /dev/tty
     read -rp "Who may query [0.0.0.0/0 = everyone]: " allow < /dev/tty
@@ -17,7 +22,7 @@ if [ ! -f "$env_file" ]; then
 fi
 
 apt-get update
-apt-get install -y ca-certificates curl wget nano htop lsof jq dnsutils vnstat tuned chrony cron \
+apt-get install -y ca-certificates curl wget nano htop lsof jq dnsutils vnstat tuned systemd-timesyncd cron \
     dphys-swapfile ufw unattended-upgrades apt-listchanges needrestart reboot-notifier
 
 timedatectl set-timezone UTC
@@ -82,7 +87,24 @@ WantedBy=timers.target
 EOF
 fi
 systemctl daemon-reload
-systemctl enable --now monthly-reboot-check.timer chrony cron docker tuned vnstat
+systemctl enable --now monthly-reboot-check.timer systemd-timesyncd cron docker tuned vnstat
+
+# SSH by key only, if one was given
+if [ -n "$ssh_key" ]; then
+    install -m 0700 -d /root/.ssh
+    touch /root/.ssh/authorized_keys
+    chmod 600 /root/.ssh/authorized_keys
+    if ! grep -qxF -- "$ssh_key" /root/.ssh/authorized_keys; then
+        # On its own line, also if the file does not end with a newline.
+        printf '\n%s\n' "$ssh_key" >> /root/.ssh/authorized_keys
+    fi
+    # sshd takes the first value it reads, so this file sorts before the others.
+    printf '%s\n' "PermitRootLogin prohibit-password" "PubkeyAuthentication yes" \
+        "PasswordAuthentication no" "KbdInteractiveAuthentication no" \
+        > /etc/ssh/sshd_config.d/00-sdns.conf
+    sshd -t
+    systemctl try-reload-or-restart ssh
+fi
 
 # Firewall, IPv4 only
 sed -i 's/^IPV6=.*/IPV6=no/' /etc/default/ufw
