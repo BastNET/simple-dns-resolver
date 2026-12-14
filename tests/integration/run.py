@@ -266,6 +266,9 @@ def t13_rate_limit():
         # Half of MAX_QPS without a cookie: 10/s plus a tenth of the excess, ~15% of 200/s.
         assert 0.05 < done / sent < 0.35, f"{server}: {done}/{sent} answered"
     expect(answers("b", RES4), "NOERROR", "another client is unaffected")
+    # By default nothing says who was limited, or what they asked for.
+    log = logs(RES)
+    assert A4 not in log and "bench.test" not in log and "ip_ratelimit" not in log, log
     lab.resolver({"MAX_QPS": "1000"})
     sent, done = flood(RES4)
     assert done / sent > 0.98, f"under the limit: {done}/{sent}"

@@ -25,7 +25,7 @@ without it, and an empty value blocks everyone.
 | `BLOCKLIST_URLS` | empty | Comma separated `http`, `https` or `file` URLs.  Empty disables filtering |
 | `BLOCKLIST_UPDATE_INTERVAL` | `12h` | `s`, `m`, `h`, `d`; minimum `60s` |
 | `WORKERS` | `auto` | Unbound threads |
-| `LOG_LEVEL` | `1` | Unbound verbosity, 0 to 5 |
+| `LOG_LEVEL` | `0` | Unbound verbosity, 0 to 5.  From 1 up it [logs client addresses](docs/logging.md#log-levels) |
 | `STATS_INTERVAL` | `5m` | How often to log a summary line; minimum `60s`, `0` off |
 | `AUTO_UPDATE_DAY` | random | Day of month, 1 to 28, for package updates |
 | `TLS_DOMAIN` | empty | Turns on DNS-over-TLS and DNS-over-HTTPS for this name |
@@ -318,6 +318,10 @@ Every line in `docker logs` has one form, whichever program wrote it:
 
 Time, program (`sdns`, `unbound`, `apt` or `certbot`), level (`INFO`, `WARN`,
 `ERROR`, `DEBUG`), message.
+
+**No client address or queried name is logged at the default `LOG_LEVEL=0`.**
+[docs/logging.md](docs/logging.md) shows what each level prints and how to get
+more statistics.
 
 ## Statistics
 

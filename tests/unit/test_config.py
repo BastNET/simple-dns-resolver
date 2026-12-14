@@ -18,7 +18,7 @@ class Defaults(unittest.TestCase):
     def test_no_environment(self):
         c = load({})
         self.assertEqual((c.allow_v4, c.allow_v6), (("0.0.0.0/0",), ("::/0",)))
-        self.assertEqual((c.max_qps, c.log_level, c.update_day, c.workers), (200, 1, None, None))
+        self.assertEqual((c.max_qps, c.log_level, c.update_day, c.workers), (200, 0, None, None))
         self.assertEqual((c.blocklist_urls, c.blocklist_interval), ((), 43200))
         self.assertEqual(c.warnings, ())
 

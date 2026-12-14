@@ -68,7 +68,7 @@ class Update(unittest.TestCase):
         with mock.patch.object(blocklist.log, "warn") as warn:
             self.assertEqual(blocklist.update((a,), self.state, 2), blocklist.CHANGED)
         self.assertEqual(self.zone(), ["a.example", "b.example", "c.example"])
-        self.assertIn("loading them anyway", warn.call_args.args[0])
+        self.assertIn("loading anyway", warn.call_args.args[0])
 
     def test_removed_source_is_forgotten_and_previous_zone_saved(self):
         a, b = self.source("a", zone_file("a.example")), self.source("b", zone_file("b.example"))

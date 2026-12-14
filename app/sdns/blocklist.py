@@ -142,11 +142,8 @@ def update(urls, directory, max_names):
         units = merge.cost(zone_count, rule_count)
         if units > max_names:
             needed = units * resources.BYTES_PER_BLOCKED_NAME // resources.MIB
-            log.warn(
-                f"blocklist: {total} rules are more than this memory comfortably holds "
-                f"(they may need {needed} MiB during a reload); loading them anyway. "
-                f"If memory runs out the resolver is killed: use smaller lists then."
-            )
+            log.warn(f"blocklist: {total} rules may need {needed} MiB, more than is "
+                     "comfortable here; loading anyway")
 
         # Drop caches of sources that are no longer configured.
         wanted = {os.path.basename(source_path(directory, u)) for u in urls}

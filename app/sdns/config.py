@@ -179,7 +179,7 @@ def load(env):
             "BLOCKLIST_UPDATE_INTERVAL", get("BLOCKLIST_UPDATE_INTERVAL", "12h")),
         stats_interval=0 if stats == "0" else parse_interval("STATS_INTERVAL", stats),
         workers=None if workers == "auto" else parse_int("WORKERS", workers, 1, 64),
-        log_level=parse_int("LOG_LEVEL", get("LOG_LEVEL", "1"), 0, 5),
+        log_level=parse_int("LOG_LEVEL", get("LOG_LEVEL", "0"), 0, 5),
         update_day=parse_int("AUTO_UPDATE_DAY", day, 1, 28) if day else None,
         tls_domain=parse_domain(env.get("TLS_DOMAIN", "")),
         acme_server=parse_acme_server(env.get("ACME_SERVER", "")),
