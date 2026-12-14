@@ -2,9 +2,12 @@
 # moves to another Debian release.  See docs/base-os.md.
 FROM debian:trixie-slim
 
+# The base image can lag behind the security archive, so upgrade it first:
+# otherwise a new image would ship known holes until its first scheduled update.
 # systemd-standalone-sysusers satisfies unbound's sysusers dependency without
 # pulling in all of systemd.
 RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y --no-install-recommends \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       systemd-standalone-sysusers unbound dns-root-data ca-certificates python3 tini tzdata \
  && apt-get clean \

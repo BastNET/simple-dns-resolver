@@ -55,6 +55,14 @@ def t01_default_public_resolver():
 
 
 @test
+def t01b_image_has_no_pending_upgrades():
+    out = docker("run", "--rm", "--name", "sdns-it-pending", "--entrypoint", "sh", IMAGE, "-c",
+                 "apt-get update -qq && apt-get -s dist-upgrade").stdout
+    pending = [line for line in out.splitlines() if line.startswith("Inst ")]
+    assert not pending, pending
+
+
+@test
 def t02_ipv4_only_allowlist():
     lab.resolver({"ALLOWLIST_IPV4": f"{A4}/32"})
     expect(answers("a", RES4), "NOERROR", "allowed v4")
@@ -331,6 +339,14 @@ def restart_seconds():
     return (stamps["ready: listening"] - stamps["update: restarting"]).total_seconds()
 
 
+def wait_update_settled():
+    """Wait for an update and, if it changed packages, the restart that follows."""
+    wait_log(RES, "update: finished", timeout=600)
+    time.sleep(1)
+    if "update: restarting" in logs(RES):
+        wait_log(RES, "ready: listening", count=logs(RES).count("update: restarting") + 1)
+
+
 def unbound_version():
     return docker("exec", RES, "dpkg-query", "-W", "-f", "${Version}", "unbound").stdout
 
@@ -380,7 +396,7 @@ def t21_missed_update_after_downtime():
     lab.write("baseline", "2000-01-01\n")
     docker("cp", stale, f"{RES}:/var/lib/sdns-pkg/baseline")
     docker("start", RES)
-    wait_log(RES, "update: finished", timeout=600)
+    wait_update_settled()
     expect(answers("a", RES4), "NOERROR", "after the update")
 
 
@@ -455,7 +471,7 @@ def t25_large_blocklist_full_cache_at_512m():
         docker("kill", "-s", "HUP", RES)
         wait_log(RES, "new list is live", timeout=120, count=number)
     docker("kill", "-s", "USR1", RES)
-    wait_log(RES, "update: finished", timeout=600)
+    wait_update_settled()
     time.sleep(3)
     expect(answers("a", RES4, "c5.blocked.test"), "NXDOMAIN", "newest list")
     peak = healthy("reloads and update check")

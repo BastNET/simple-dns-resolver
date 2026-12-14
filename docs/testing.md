@@ -45,6 +45,9 @@ The brief's "graceful reload" (22) is covered by test 10.
   `ip-ratelimit-cookie` is also set.
 * `unbound-checkconf` loads the zone files, costing 118 MiB for 190,000 names;
   validation now uses a copy without the zone section.
+* A fresh build shipped without pending security updates (libc6, OpenSSL):
+  the Dockerfile did not upgrade the base image.  It does now, and a test checks
+  that nothing is left to upgrade.
 * With 190,000 names at 512 MiB the kernel killed Unbound when a package update
   started.  The memory reserve was raised, and jobs are now killed first.
 * The larger reserve then left room for only 25,000 names when the list was
