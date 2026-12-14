@@ -1,0 +1,27 @@
+# Bridge networking.  Use it instead of docker-compose.yml:
+#   docker compose -f docker-compose.bridge.yml up -d
+#
+# Read "Bridge networking" in README.md first.  If Docker proxies a published
+# port, Unbound sees one gateway address for every client, which defeats the
+# allowlists and the per-client rate limit.
+services:
+  resolver:
+    extends:
+      file: docker-compose.yml
+      service: resolver
+    network_mode: !reset null
+    ports:
+      - "53:53/udp"
+      - "53:53/tcp"
+    networks: [dns]
+
+networks:
+  dns:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 172.30.53.0/24
+        - subnet: fd53:5353::/64
+
+volumes:
+  sdns-state:

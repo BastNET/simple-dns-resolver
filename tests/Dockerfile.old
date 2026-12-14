@@ -1,0 +1,21 @@
+# The resolver image as it would have been built from the Debian 13 snapshot
+# of August 2025, so that the updater has a real, long-overdue upgrade to do.
+# Keep the package list in step with ../Dockerfile.
+FROM debian:trixie-20250811-slim
+
+RUN cp /etc/apt/sources.list.d/debian.sources /tmp/live.sources \
+ && sed -i -E '/^# http:\/\/snapshot/{h;d}; /^URIs:/{x;s/^# /URIs: /;s/$/\nCheck-Valid-Until: no/}' \
+      /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      systemd-standalone-sysusers unbound dns-root-data ca-certificates python3 tini tzdata \
+ && cp /tmp/live.sources /etc/apt/sources.list.d/debian.sources \
+ && apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/live.sources \
+ && mkdir -p /etc/sdns/conf.d /var/lib/sdns /var/lib/sdns-pkg /run/sdns \
+ && echo 2000-01-01 > /var/lib/sdns-pkg/baseline
+
+COPY app/ /usr/local/lib/sdns/
+ENV PYTHONPATH=/usr/local/lib/sdns PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+VOLUME /var/lib/sdns
+HEALTHCHECK --interval=30s --timeout=6s CMD ["python3", "-m", "sdns.health"]
+ENTRYPOINT ["/usr/bin/tini", "--", "python3", "-m", "sdns"]

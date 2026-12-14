@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""Integration tests.  Usage: DOCKER="sudo docker" tests/integration/run.py [name ...]
+
+Needs IPv4 internet access from containers for the DNSSEC and health checks.
+"""
+
+import datetime
+import os
+import re
+import sys
+import time
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from lib import (A4, A6, AUTH4, B4, B6, CAPS, CLIENT_IMAGE, IMAGE, RES4, RES6, ROOT, Lab, docker, logs,  # noqa: E402
+                 remove, running, wait_for, wait_log)
+
+lab = Lab()
+RES = "sdns-it-res"
+TESTS = []
+
+
+def test(function):
+    TESTS.append(function)
+    return function
+
+
+def expect(actual, wanted, what):
+    assert actual == wanted, f"{what}: expected {wanted!r}, got {actual!r}"
+
+
+def answers(client, server, name="n1.bench.test"):
+    return lab.status(name, client=client, server=server)
+
+
+def conf():
+    return docker("exec", RES, "cat", "/run/sdns/unbound.conf").stdout
+
+
+@test
+def t01_default_public_resolver():
+    lab.resolver()
+    for client, server in (("a", RES4), ("b", RES4), ("a", RES6), ("b", RES6)):
+        expect(answers(client, server), "NOERROR", f"{client} via {server}")
+    assert "rpz:" not in conf()
+    log = logs(RES)
+    for text in ("cgroup v2 memory.max", "msg-cache 64 MiB, rrset-cache 128 MiB",
+                 "IPv4 allow 0.0.0.0/0", "IPv6 allow ::/0", "100 queries/s per client IP",
+                 "config: unbound-checkconf: no errors"):
+        assert text in log, text
+    assert "warning:" not in log, "unbound warnings at startup"
+    ps = docker("top", RES, "-o", "pid,user,comm").stdout
+    users = [line.split()[1] for line in ps.splitlines()[1:] if line.split()[2] == "unbound"]
+    assert users and "root" not in users, ps
+
+
+@test
+def t02_ipv4_only_allowlist():
+    lab.resolver({"ALLOWLIST_IPV4": f"{A4}/32", "ALLOWLIST_IPV6": ""})
+    expect(answers("a", RES4), "NOERROR", "allowed v4")
+    expect(answers("b", RES4), "TIMEOUT", "other v4")
+    expect(answers("a", RES6), "TIMEOUT", "v6 closed")
+    expect(lab.status("+tcp", "n1.bench.test", client="b"), "TIMEOUT", "other v4 over TCP")
+
+
+@test
+def t03_ipv6_only_allowlist():
+    lab.resolver({"ALLOWLIST_IPV4": "", "ALLOWLIST_IPV6": f"{A6}/128"})
+    expect(answers("a", RES6), "NOERROR", "allowed v6")
+    expect(answers("b", RES6), "TIMEOUT", "other v6")
+    expect(answers("a", RES4), "TIMEOUT", "v4 closed")
+
+
+@test
+def t04_multiple_ranges():
+    lab.resolver({"ALLOWLIST_IPV4": f"192.0.2.0/24,{A4}/32,{B4}/32",
+                  "ALLOWLIST_IPV6": f"2001:db8::/32, {B6}"})
+    expect(answers("a", RES4), "NOERROR", "first range")
+    expect(answers("b", RES4), "NOERROR", "second range")
+    expect(answers("b", RES6), "NOERROR", "listed v6")
+    expect(answers("a", RES6), "TIMEOUT", "unlisted v6")
+
+
+@test
+def t05_invalid_cidr_stops_the_container():
+    for value in ("10.0.0.0/33", "10.1.1.1/8", "nonsense"):
+        lab.resolver({"ALLOWLIST_IPV4": value}, wait=False)
+        wait_for(lambda: not running(RES), "exit")
+        expect(docker("inspect", "-f", "{{.State.ExitCode}}", RES).stdout.strip(), "2", value)
+        assert "ALLOWLIST_IPV4" in logs(RES), logs(RES)
+
+
+@test
+def t06_blocklists_disabled():
+    lab.write("lists/a.txt", "0.0.0.0 n1.bench.test\n")
+    lab.resolver({"BLOCKLIST_URLS": ""})
+    expect(answers("a", RES4), "NOERROR", "nothing blocked")
+    assert "blocklist: disabled" in logs(RES)
+    assert "rpz:" not in conf() and "respip" not in conf()
+
+
+@test
+def t07_one_blocklist():
+    lab.write("lists/a.txt", "# hosts\n0.0.0.0 n1.bench.test\n127.0.0.1 localhost\n"
+                             "garbage line here\n10.0.0.1\n0.0.0.0 n2.bench.test\n")
+    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.txt"})
+    expect(answers("a", RES4), "NXDOMAIN", "blocked")
+    expect(answers("a", RES6, "n2.bench.test"), "NXDOMAIN", "blocked over v6")
+    expect(lab.status("+tcp", "n1.bench.test"), "NXDOMAIN", "blocked over TCP")
+    expect(lab.status("N1.Bench.TEST"), "NXDOMAIN", "case")
+    expect(answers("a", RES4, "n3.bench.test"), "NOERROR", "not listed")
+    assert "built 2 unique domains" in logs(RES), logs(RES)
+
+
+@test
+def t08_multiple_blocklists():
+    lab.write("lists/a.txt", "0.0.0.0 n1.bench.test\n0.0.0.0 n2.bench.test\n")
+    lab.write("lists/b.txt", "N2.bench.test\nn3.bench.test\n")
+    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.txt,http://{AUTH4}:8000/b.txt"})
+    for name in ("n1", "n2", "n3"):
+        expect(answers("a", RES4, f"{name}.bench.test"), "NXDOMAIN", name)
+    expect(answers("a", RES4, "n4.bench.test"), "NOERROR", "not listed")
+    assert "built 3 unique domains from 2/2 sources" in logs(RES)
+
+
+@test
+def t09_download_failure():
+    lab.write("lists/a.txt", "n1.bench.test\n")
+    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.txt,http://{AUTH4}:8000/missing"})
+    expect(answers("a", RES4), "NXDOMAIN", "good source still applies")
+    assert "missing failed: HTTP Error 404" in logs(RES), logs(RES)
+    # Nothing reachable at first start: resolve unfiltered rather than not at all.
+    lab.resolver({"BLOCKLIST_URLS": "http://172.31.53.250:8000/x"})
+    expect(answers("a", RES4), "NOERROR", "unfiltered")
+    assert "resolving UNFILTERED" in logs(RES)
+
+
+@test
+def t10_atomic_replacement_and_graceful_reload():
+    url = f"http://{AUTH4}:8000/a.txt"
+    lab.write("lists/a.txt", "n1.bench.test\n")
+    lab.resolver({"BLOCKLIST_URLS": url, "MAX_QPS": "0"})
+    expect(answers("a", RES4), "NXDOMAIN", "before")
+    expect(answers("a", RES4, "n2.bench.test"), "NOERROR", "before")
+
+    lab.write("lists/a.txt", "n2.bench.test\n" + "".join(f"x{i}.invalid.test\n" for i in range(50000)))
+    lab.run("a", "sh", "-c", "echo 'n3.bench.test A' > /tmp/q")
+    import threading
+    load = {}
+    thread = threading.Thread(target=lambda: load.update(out=lab.run(
+        "a", "dnsperf", "-s", RES4, "-d", "/tmp/q", "-l", "8", "-Q", "200", "-t", "2").stdout))
+    thread.start()
+    time.sleep(1)
+    docker("kill", "-s", "HUP", RES)
+    wait_log(RES, "new list is live", timeout=30)
+    thread.join()
+    lost = int(re.search(r"Queries lost:\s+(\d+)", load["out"])[1])
+    expect(lost, 0, "queries lost during reload")
+    worst = float(re.search(r"max ([0-9.]+)\)", load["out"])[1])
+    assert worst < 0.5, f"a query waited {worst}s during reload"
+    expect(answers("a", RES4), "NOERROR", "n1 unblocked")
+    expect(answers("a", RES4, "n2.bench.test"), "NXDOMAIN", "n2 blocked")
+
+    os.unlink(os.path.join(lab.lists, "a.txt"))
+    docker("kill", "-s", "HUP", RES)
+    wait_log(RES, "keeping its last good copy", timeout=30)
+    time.sleep(2)
+    expect(answers("a", RES4, "n2.bench.test"), "NXDOMAIN", "kept after failed download")
+
+    # A restart with the list server gone still filters.
+    docker("restart", RES)
+    wait_log(RES, "health: OK", count=2)
+    expect(answers("a", RES4, "n2.bench.test"), "NXDOMAIN", "kept across restart")
+    assert running(RES)
+
+
+@test
+def t11_dnssec():
+    lab.resolver()
+    good = lab.dig("cloudflare.com", "A", "+dnssec")
+    assert re.search(r"flags:[^;]* ad[ ;]", good), good
+    expect(lab.status("dnssec-failed.org"), "SERVFAIL", "bogus signature")
+    expect(lab.status("dnssec-failed.org", "+cd"), "NOERROR", "checking disabled")
+
+
+@test
+def t12_cache_prefetch():
+    lab.resolver()
+    expect(answers("a", RES4, "pf.bench.test"), "NOERROR", "first")
+    time.sleep(18.5)  # TTL 20: inside the last 10%
+    expect(answers("a", RES4, "pf.bench.test"), "NOERROR", "second")
+    stats = docker("exec", RES, "unbound-control", "-c", "/run/sdns/unbound.conf",
+                   "stats_noreset").stdout
+    count = int(re.search(r"total\.num\.prefetch=(\d+)", stats)[1])
+    assert count >= 1, "no prefetch happened"
+
+
+def flood(server, name="n1.bench.test", qps=200, seconds=5, client="a"):
+    """Return (sent, answered)."""
+    lab.run(client, "sh", "-c", f"echo '{name} A' > /tmp/q")
+    out = lab.run(client, "dnsperf", "-s", server, "-d", "/tmp/q", "-l", str(seconds),
+                  "-Q", str(qps), "-t", "1", "-q", "2000").stdout
+    return (int(re.search(r"Queries sent:\s+(\d+)", out)[1]),
+            int(re.search(r"Queries completed:\s+(\d+)", out)[1]))
+
+
+@test
+def t13_rate_limit():
+    lab.resolver({"MAX_QPS": "20"})
+    for server in (RES4, RES6):
+        sent, done = flood(server)
+        # About 20/s plus a tenth of the excess: ~19% of 200/s.
+        assert 0.05 < done / sent < 0.35, f"{server}: {done}/{sent} answered"
+    expect(answers("b", RES4), "NOERROR", "another client is unaffected")
+    lab.resolver({"MAX_QPS": "1000"})
+    sent, done = flood(RES4)
+    assert done / sent > 0.98, f"under the limit: {done}/{sent}"
+
+
+COOKIE_FLOOD = r'''
+import os, socket, struct, sys, time
+def query(ident, cookie):
+    opt = struct.pack(">HH", 10, len(cookie)) + cookie
+    name = b"".join(bytes([len(p)]) + p.encode() for p in "n1.bench.test".split("."))
+    return (struct.pack(">HHHHHH", ident, 0x100, 1, 0, 0, 1) + name + b"\0\0\1\0\1"
+            + b"\0" + struct.pack(">HHIH", 41, 1232, 0, len(opt)) + opt)
+def cookie_in(reply):
+    at = reply.rfind(struct.pack(">HH", 10, 24))
+    return reply[at + 4:at + 28] if at >= 0 else None
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect((sys.argv[1], 53)); s.settimeout(2)
+s.send(query(1, os.urandom(8))); full = cookie_in(s.recv(4096))
+assert full, "no server cookie"
+time.sleep(1.5); s.setblocking(False); done = 0
+def drain():
+    global done
+    while True:
+        try: s.recv(4096); done += 1
+        except BlockingIOError: return
+for i in range(1000):
+    s.send(query(i + 2, full)); time.sleep(0.005); drain()
+time.sleep(1); drain(); print(1000, done)
+'''
+
+
+@test
+def t14_dns_cookies():
+    lab.resolver({"MAX_QPS": "20"})
+    out = lab.dig("n1.bench.test", "+cookie")
+    assert re.search(r"COOKIE: [0-9a-f]+ \(good\)", out), out
+    result = lab.run("a", "python3", "-", RES4, stdin=COOKIE_FLOOD)
+    assert result.returncode == 0, result.stderr
+    sent, done = map(int, result.stdout.split())
+    assert 0.05 < done / sent < 0.35, f"valid-cookie client not limited: {done}/{sent}"
+
+
+SIZE_PROBE = r'''
+import socket, struct, sys
+def udp(name):
+    q = b"".join(bytes([len(p)]) + p.encode() for p in name.split("."))
+    msg = (struct.pack(">HHHHHH", 7, 0x100, 1, 0, 0, 1) + q + b"\0" + struct.pack(">HH", 16, 1)
+           + b"\0" + struct.pack(">HHIH", 41, 4096, 0, 0))
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(5); s.sendto(msg, (sys.argv[1], 53))
+    r = s.recv(65535); print(name, len(r), int(bool(r[2] & 2)))
+udp("mid.bench.test"); udp("big.bench.test")
+'''
+
+
+@test
+def t15_udp_response_size():
+    lab.resolver()
+    out = lab.run("a", "python3", "-", RES4, stdin=SIZE_PROBE).stdout.split()
+    _, mid_len, mid_tc, _, big_len, big_tc = out
+    assert int(mid_len) <= 1232 and mid_tc == "0", out
+    assert int(big_len) <= 1232 and big_tc == "1", out
+
+
+@test
+def t16_tcp():
+    lab.resolver()
+    for server in (RES4, RES6):
+        out = lab.dig("+tcp", "big.bench.test", "TXT", server=server)
+        assert "status: NOERROR" in out and "(TCP)" in out, out
+        assert int(re.search(r"MSG SIZE\s+rcvd: (\d+)", out)[1]) > 3000, out
+    # A client offering a small buffer is told to retry, and does so over TCP.
+    assert "(TCP)" in lab.dig("big.bench.test", "TXT", "+bufsize=1232")
+
+
+def fill_cache(memory, expected_sizes):
+    lab.resolver({"MAX_QPS": "0"}, memory=memory)
+    assert expected_sizes in logs(RES), logs(RES)
+    lab.run("a", "python3", "-c",
+            "open('/tmp/q','w').writelines(f'u{i}.w.bench.test TXT\\n' for i in range(600000))")
+    lab.run("a", "dnsperf", "-s", RES4, "-d", "/tmp/q", "-n", "1", "-c", "4", "-q", "200",
+            "-l", "60")
+    state = docker("inspect", "-f", "{{.State.OOMKilled}} {{.State.Running}}", RES).stdout.strip()
+    expect(state, "false true", "after filling the cache")
+    peak = int(docker("exec", RES, "cat", "/sys/fs/cgroup/memory.peak").stdout) // 2**20
+    swap = docker("exec", RES, "cat", "/sys/fs/cgroup/memory.swap.current").stdout.strip()
+    expect(swap, "0", "swap")
+    expect(answers("a", RES4), "NOERROR", "still resolving")
+    print(f"      {memory}: peak {peak} MiB after filling the cache")
+
+
+@test
+def t17_memory_512m():
+    fill_cache("512m", "msg-cache 64 MiB, rrset-cache 128 MiB")
+
+
+@test
+def t18_memory_1g():
+    fill_cache("1g", "msg-cache 128 MiB, rrset-cache 256 MiB")
+
+
+@test
+def t19_cpu_limit():
+    lab.resolver(extra=("--cpus", "1"))
+    assert "1 CPU(s) (cgroup v2 cpu.max)" in logs(RES) and "1 thread(s)" in logs(RES), logs(RES)
+    lab.resolver(extra=("--cpuset-cpus", "0,1"))
+    assert "2 CPU(s) (CPU affinity)" in logs(RES), logs(RES)
+
+
+def restart_seconds():
+    """From Docker's timestamps: stopping the old Unbound to the new one ready."""
+    result = docker("logs", "-t", RES)
+    stamps = {}
+    for line in sorted((result.stdout + result.stderr).splitlines()):
+        stamp, _, text = line.partition(" ")
+        for key in ("update: restarting", "ready: listening"):
+            if key in text:
+                stamps[key] = datetime.datetime.fromisoformat(stamp[:26] + "+00:00")
+    return (stamps["ready: listening"] - stamps["update: restarting"]).total_seconds()
+
+
+def unbound_version():
+    return docker("exec", RES, "dpkg-query", "-W", "-f", "${Version}", "unbound").stdout
+
+
+@test
+def t20_scheduled_package_update():
+    """A container built from a Debian 13 snapshot of August 2025 upgrades itself."""
+    docker("build", "-q", "-t", "sdns-test:old", "-f",
+           os.path.join(ROOT, "tests", "Dockerfile.old"), ROOT, timeout=1800)
+    today = min(datetime.datetime.now(datetime.timezone.utc).day, 28)
+    lab.resolver({"AUTO_UPDATE_DAY": str(today)}, image="sdns-test:old", wait=False)
+    wait_log(RES, "update: starting, unbound", timeout=60)
+    before = docker("exec", RES, "sh", "-c", "python3 -V; dpkg-query -W libc6").stdout
+    wait_log(RES, "update: restarting the resolver", timeout=900)
+    wait_log(RES, "ready: listening", count=2)
+    wait_log(RES, "health: OK", count=2)
+    downtime = restart_seconds()
+    log = logs(RES)
+    match = re.search(r"update: finished, unbound (\S+) -> (\S+)", log)
+    assert match and match[1] != match[2], log
+    expect(unbound_version(), match[2], "installed version")
+    wait_log(RES, f"unbound: starting version {match[2]}")
+    expect(answers("a", RES4), "NOERROR", "after the update")
+    expect(answers("a", RES6), "NOERROR", "after the update, IPv6")
+    state = docker("inspect", "-f", "{{.State.OOMKilled}} {{.RestartCount}}", RES).stdout.strip()
+    expect(state, "false 0", "OOM, container restarts")
+    after = docker("exec", RES, "sh", "-c", "python3 -V; dpkg-query -W libc6").stdout
+    changed = len(re.findall(r"update: \S+ \S+ -> \S+", log))
+    print(f"      unbound {match[1]} -> {match[2]}, {changed} packages changed, "
+          f"about {downtime:.1f}s to restart\n      before: {before.split()}\n"
+          f"      after:  {after.split()}")
+    # Done for this period: a restart must not update again.
+    count = logs(RES).count("update: starting")
+    docker("restart", RES)
+    wait_log(RES, "health: OK", count=3)
+    time.sleep(3)
+    expect(logs(RES).count("update: starting"), count, "updates run")
+
+
+@test
+def t21_missed_update_after_downtime():
+    lab.resolver()
+    assert "update: starting" not in logs(RES), "a fresh image must not update"
+    docker("stop", RES)
+    # Pretend the last update was long ago, as after weeks of downtime.
+    stale = os.path.join(lab.dir, "baseline")
+    lab.write("baseline", "2000-01-01\n")
+    docker("cp", stale, f"{RES}:/var/lib/sdns-pkg/baseline")
+    docker("start", RES)
+    wait_log(RES, "update: finished", timeout=600)
+    expect(answers("a", RES4), "NOERROR", "after the update")
+
+
+@test
+def t22_failed_update_keeps_resolving():
+    lab.resolver()
+    docker("exec", RES, "sh", "-c",
+           "echo 'URIs: http://127.0.0.1:9/debian' > /dev/null; "
+           "sed -i 's|^URIs:.*|URIs: http://127.0.0.1:9/debian|' /etc/apt/sources.list.d/*.sources")
+    docker("kill", "-s", "USR1", RES)
+    wait_log(RES, "update: failed, the running resolver is unaffected", timeout=300)
+    expect(answers("a", RES4), "NOERROR", "after a failed update")
+
+
+@test
+def t23_graceful_shutdown():
+    lab.write("lists/a.txt", "n1.bench.test\n")
+    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.txt"})
+    start = time.monotonic()
+    docker("stop", "-t", "30", RES)
+    took = time.monotonic() - start
+    expect(docker("inspect", "-f", "{{.State.ExitCode}}", RES).stdout.strip(), "0", "exit code")
+    assert took < 5, f"stop took {took:.1f}s"
+    assert "shutdown: complete" in logs(RES)
+
+
+@test
+def t24_published_ports_on_the_bridge():
+    remove("sdns-it-pub")
+    docker("run", "-d", "--name", "sdns-it-pub", "-p", "127.0.0.1:15353:53/udp",
+           "-p", "127.0.0.1:15353:53/tcp", IMAGE)
+    wait_log("sdns-it-pub", "health: OK")
+    sys.path.insert(0, os.path.join(ROOT, "app"))
+    from sdns import health
+    healthy, why = health.check(port=15353)
+    assert healthy, why
+    wait_for(lambda: docker("inspect", "-f", "{{.State.Health.Status}}",
+                            "sdns-it-pub").stdout.strip() == "healthy", "docker health", 90)
+    remove("sdns-it-pub")
+
+
+@test
+def t25_large_blocklist_full_cache_at_512m():
+    """Worst case for memory: a full list, a full cache, reloads and updates."""
+    names = 122_000
+    env = {"MAX_QPS": "0", "BLOCKLIST_URLS": f"http://{AUTH4}:8000/big.txt"}
+
+    def publish(prefix):
+        lab.write("lists/big.txt",
+                  "".join(f"0.0.0.0 {prefix}{i}.blocked.test\n" for i in range(names)))
+
+    def fill():
+        lab.run("a", "python3", "-c",
+                "open('/tmp/q','w').writelines(f'u{i}.w.bench.test TXT\\n' for i in range(600000))")
+        lab.run("a", "dnsperf", "-s", RES4, "-d", "/tmp/q", "-n", "1", "-c", "4", "-q", "200",
+                "-l", "40")
+
+    def healthy(what):
+        state = docker("inspect", "-f", "{{.State.OOMKilled}} {{.RestartCount}} "
+                       "{{.State.Running}}", RES).stdout.strip()
+        expect(state, "false 0 true", what)
+        events = docker("exec", RES, "cat", "/sys/fs/cgroup/memory.events").stdout
+        expect(re.search(r"oom_kill (\d+)", events)[1], "0", f"{what}: processes killed")
+        return int(docker("exec", RES, "cat", "/sys/fs/cgroup/memory.peak").stdout) // 2**20
+
+    # Current image: two reloads, then an update check.
+    publish("a")
+    lab.resolver(env)
+    fill()
+    for number, prefix in enumerate("bc", start=1):
+        publish(prefix)
+        docker("kill", "-s", "HUP", RES)
+        wait_log(RES, "new list is live", timeout=120, count=number)
+    docker("kill", "-s", "USR1", RES)
+    wait_log(RES, "update: finished", timeout=600)
+    time.sleep(3)
+    expect(answers("a", RES4, "c5.blocked.test"), "NXDOMAIN", "newest list")
+    peak = healthy("reloads and update check")
+
+    # Old image: a real upgrade of dozens of packages while loaded.
+    lab.write("baseline", datetime.date.today().isoformat() + "\n")
+    lab.resolver(env, image="sdns-test:old",
+                 extra=("-v", f"{lab.dir}/baseline:/var/lib/sdns-pkg/baseline:ro"))
+    fill()
+    assert "update: starting" not in logs(RES)
+    docker("kill", "-s", "USR1", RES)
+    wait_log(RES, "update: restarting the resolver", timeout=900)
+    wait_log(RES, "health: OK", count=2)
+    expect(answers("a", RES4), "NOERROR", "after the upgrade")
+    upgrade_peak = healthy("full upgrade")
+    print(f"      {names} domains, peak MiB of 512: {peak} with reloads, "
+          f"{upgrade_peak} during a full upgrade")
+
+
+@test
+def t26_dynamic_dns_allowlist():
+    zone = os.path.join(lab.dir, "bench.zone")
+    with open(zone) as handle:
+        base = handle.read()
+
+    def point_home_at(v4, v6):
+        lab.write("bench.zone", base + f"home 5 A {v4}\nhome 5 AAAA {v6}\n")
+        docker("restart", "sdns-it-auth")
+
+    point_home_at(A4, A6)
+    try:
+        lab.resolver({"ALLOWLIST_HOSTNAMES": "home.bench.test"})
+        wait_log(RES, "hostnames now allow", timeout=30)
+        for server in (RES4, RES6):
+            expect(answers("a", server), "NOERROR", f"home via {server}")
+            expect(answers("b", server), "TIMEOUT", f"stranger via {server}")
+        point_home_at(B4, B6)
+        wait_log(RES, "hostnames now allow", timeout=100, count=2)
+        for server in (RES4, RES6):
+            expect(answers("b", server), "NOERROR", f"new address via {server}")
+            expect(answers("a", server), "TIMEOUT", f"old address via {server}")
+        state = docker("inspect", "-f", "{{.RestartCount}}", RES).stdout.strip()
+        expect(state, "0", "restarts")
+    finally:
+        lab.write("bench.zone", base)
+
+
+@test
+def t27_recursion_over_ipv6():
+    """Unbound asks an authoritative server that is only given by IPv6 address.
+
+    A holder container owns the network namespace and adds the IPv6 default route
+    the resolver looks for, which Docker does not set here.  There is no internet.
+    """
+    network, auth6, res6, client6 = "sdns-test6r", "fd53:66::2", "fd53:66::100", "fd53:66::11"
+    conf = os.path.join(lab.dir, "conf6")
+    os.makedirs(conf, exist_ok=True)
+    lab.write("conf6/bench.conf", f"""server:
+    local-zone: "test." nodefault
+    domain-insecure: "bench.test"
+stub-zone:
+    name: "bench.test"
+    stub-addr: {auth6}
+""")
+    docker("network", "create", "-d", "macvlan", "--ipv6", "--subnet", "172.31.66.0/24",
+           "--subnet", "fd53:66::/64", "--gateway", "fd53:66::1", network)
+    try:
+        docker("network", "connect", "--ip6", auth6, network, "sdns-it-auth")
+        docker("network", "connect", "--ip6", client6, network, "sdns-it-b")
+        docker("run", "-d", "--name", "sdns-it-netns", "--network", network, "--ip6", res6,
+               "--cap-add", "NET_ADMIN", CLIENT_IMAGE, "sleep", "infinity")
+        docker("exec", "sdns-it-netns", "ip", "-6", "route", "add", "default",
+               "via", "fd53:66::1", "dev", "eth0")
+        docker("run", "-d", "--name", RES, "--network", "container:sdns-it-netns",
+               "--memory", "512m", *CAPS, "-v", f"{conf}:/etc/sdns/conf.d:ro", IMAGE)
+        wait_log(RES, "ready: listening")
+        assert "no IPv6 route" not in logs(RES), logs(RES)
+        time.sleep(2)
+        expect(answers("b", res6, "n7.bench.test"), "NOERROR", "answer fetched over IPv6")
+    finally:
+        remove(RES, "sdns-it-netns")
+        for container in ("sdns-it-auth", "sdns-it-b"):
+            docker("network", "disconnect", network, container, check=False)
+        docker("network", "rm", network, check=False)
+
+
+def main():
+    wanted = sys.argv[1:]
+    selected = [t for t in TESTS if not wanted or any(w in t.__name__ for w in wanted)]
+    failed = []
+    lab.up()
+    try:
+        for function in selected:
+            start = time.monotonic()
+            try:
+                function()
+                print(f"PASS  {function.__name__} ({time.monotonic() - start:.0f}s)", flush=True)
+            except Exception:
+                failed.append(function.__name__)
+                print(f"FAIL  {function.__name__}\n{traceback.format_exc()}", flush=True)
+                print(docker("logs", "--tail", "40", RES, check=False).stderr, flush=True)
+            remove(RES)
+    finally:
+        lab.cleanup()
+    print(f"\n{len(selected) - len(failed)}/{len(selected)} passed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

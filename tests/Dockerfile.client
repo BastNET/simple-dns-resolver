@@ -1,0 +1,5 @@
+FROM debian:trixie-slim
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      bind9-dnsutils bind9-utils dnsperf iproute2 python3 unbound systemd-standalone-sysusers \
+ && rm -rf /var/lib/apt/lists/*
