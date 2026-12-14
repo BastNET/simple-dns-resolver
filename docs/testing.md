@@ -93,7 +93,7 @@ Two things in the table are not explained:
 ## Not tested
 
 * Host networking on a real server, and IPv6 from outside the host.
-* `linux/arm64`.
+* `linux/arm64` (the publish workflow tests it; it has not run yet).
 * cgroup v1 on a real v1 host (unit tests only).
 * The GitHub publish workflow.
 * A real dynamic DNS provider.

@@ -202,9 +202,10 @@ A day is long for an urgent security fix on a monthly schedule.  For one, send
 ## Publishing images
 
 `.github/workflows/publish.yml` rebuilds every three months (and on demand),
-runs the unit and integration tests, and pushes `latest` and a dated tag to
-Docker Hub only if they pass.  Setup is described at the top of that file.  Only
-`linux/amd64` is built.
+builds for `linux/amd64` and `linux/arm64` on native runners, and runs the unit
+and integration tests on each.  Only if both pass do `latest` and a dated tag
+(`2027-01-01`) move to the new pair; `2027-01-01-amd64` and `-arm64` are the
+single images.  Setup is described at the top of that file.
 
 Publishing does not update running containers.  On each node, pull and recreate
 on a schedule, for example weekly from cron:

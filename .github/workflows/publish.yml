@@ -2,8 +2,11 @@
 #
 # Set under Settings > Secrets and variables > Actions:
 #   variable DOCKERHUB_IMAGE     e.g. youraccount/sdns
-#   secret   DOCKERHUB_USERNAME
-#   secret   DOCKERHUB_TOKEN     a Docker Hub access token with write access
+#   secret   DOCKERHUB_USERNAME  the account you sign in with
+#   secret   DOCKERHUB_TOKEN     its access token, with read and write access
+#
+# Each architecture is built and tested on its own native runner and pushed as
+# DATE-ARCH.  Only when both pass are DATE and latest pointed at the pair.
 #
 # Note: GitHub disables scheduled workflows in a PUBLIC repository after 60 days
 # without repository activity, which is shorter than this schedule.
@@ -19,9 +22,39 @@ permissions:
 
 concurrency: publish
 
+env:
+  IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+
 jobs:
-  publish:
+  # One date for the whole run, even if it crosses midnight.
+  prepare:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      date: ${{ steps.date.outputs.date }}
+    steps:
+      - name: Check that publishing is configured
+        env:
+          HAVE_USER: ${{ secrets.DOCKERHUB_USERNAME != '' }}
+          HAVE_TOKEN: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+        run: |
+          test -n "$IMAGE" || { echo "::error::variable DOCKERHUB_IMAGE is not set"; exit 1; }
+          test "$HAVE_USER" = true || { echo "::error::secret DOCKERHUB_USERNAME is not set"; exit 1; }
+          test "$HAVE_TOKEN" = true || { echo "::error::secret DOCKERHUB_TOKEN is not set"; exit 1; }
+      - id: date
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -36,16 +69,30 @@ jobs:
       - name: Integration tests
         run: tests/integration/run.py
 
-      - name: Publish
+      - name: Push this architecture
         env:
-          IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          TAG: ${{ needs.prepare.outputs.date }}-${{ matrix.arch }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          test -n "$IMAGE" || { echo "DOCKERHUB_IMAGE is not set"; exit 1; }
           echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-          for tag in "$(date -u +%Y-%m-%d)" latest; do
-            docker tag sdns:dev "$IMAGE:$tag"
-            docker push "$IMAGE:$tag"
-          done
+          docker tag sdns:dev "$IMAGE:$TAG"
+          docker push "$IMAGE:$TAG"
+          docker logout
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Point the dated tag and latest at both architectures
+        env:
+          DATE: ${{ needs.prepare.outputs.date }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:$DATE" -t "$IMAGE:latest" \
+            "$IMAGE:$DATE-amd64" "$IMAGE:$DATE-arm64"
+          docker buildx imagetools inspect "$IMAGE:latest"
           docker logout
