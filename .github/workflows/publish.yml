@@ -6,8 +6,8 @@
 #   secret   DOCKERHUB_TOKEN     its access token, with read and write access
 #
 # Each architecture is built and tested on its own native runner, then pushed
-# without a tag.  Only when both pass are "latest" and a dated tag (for going
-# back) pointed at the pair.  No other tags are created.
+# without a tag.  Only when both pass is "latest" pointed at the pair.  No other
+# tags are created.
 #
 # GitHub disables scheduled workflows in a public repository after 60 days
 # without activity, which is shorter than the publish schedule.  The monthly
@@ -40,13 +40,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # One date for the whole run, even if it crosses midnight.
   prepare:
     if: github.event.schedule != '0 6 15 * *'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs:
-      date: ${{ steps.date.outputs.date }}
     steps:
       - name: Check that publishing is configured
         env:
@@ -56,8 +53,6 @@ jobs:
           test -n "$IMAGE" || { echo "::error::variable DOCKERHUB_IMAGE is not set"; exit 1; }
           test "$HAVE_USER" = true || { echo "::error::secret DOCKERHUB_USERNAME is not set"; exit 1; }
           test "$HAVE_TOKEN" = true || { echo "::error::secret DOCKERHUB_TOKEN is not set"; exit 1; }
-      - id: date
-        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: prepare
@@ -117,14 +112,13 @@ jobs:
           merge-multiple: true
           path: digests
 
-      - name: Point latest and the dated tag at both architectures
+      - name: Point latest at both architectures
         env:
-          DATE: ${{ needs.prepare.outputs.date }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-          docker buildx imagetools create -t "$IMAGE:$DATE" -t "$IMAGE:latest" \
+          docker buildx imagetools create -t "$IMAGE:latest" \
             "$IMAGE@$(cat digests/amd64)" "$IMAGE@$(cat digests/arm64)"
           docker buildx imagetools inspect "$IMAGE:latest"
           docker logout

@@ -111,8 +111,8 @@ def main():
             docker("update", "--cpuset-cpus", f"2-{cpus - 1}", name)
         sign_zone()
         docker("update", "--cpuset-cpus", f"2-{cpus - 1}", "sdns-it-auth")
-        lab.write("lists/big.txt",
-                  "".join(f"0.0.0.0 b{i}.blocked.test\n" for i in range(100_000)))
+        lab.write("lists/big.rpz",
+                  "".join(f"b{i}.blocked.test CNAME .\n" for i in range(100_000)))
         queries("hot", "f'n{i % 1000}.bench.test A' for i in range(10000)")
         queries("cold", f"f'u{{i}}.w.bench.test TXT' for i in range({NAMES * 3})")
         queries("cold6", f"f'v{{i}}.w.bench.test TXT' for i in range({NAMES * 3})")
@@ -136,7 +136,7 @@ def main():
             measure("DNSSEC, cold (validating)", "signed", server, ["-D"], once=True)
             queries("signedhot", "f's{i % 1000}.signed.test A' for i in range(10000)")
             measure("DNSSEC, cached", "signedhot", server, ["-D"])
-            resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/big.txt"})
+            resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/big.rpz"})
             measure("Blocklist 100k, half blocked", "blocked", server)
         print()
         print(f"Host: {cpus} CPUs.  Resolver: 2 CPUs, 512 MiB.  {SECONDS}s per run at most, "

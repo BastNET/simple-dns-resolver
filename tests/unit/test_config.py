@@ -103,7 +103,8 @@ class Render(unittest.TestCase):
         check = unboundconf.without_zones(text)
         self.assertNotIn("rpz:", check)
         self.assertNotIn("zonefile", check)
-        self.assertEqual(check, text[:text.index("rpz:")] + text[text.index("include-toplevel"):])
+        self.assertNotIn("zones.conf", check)
+        self.assertEqual(len(text.splitlines()) - len(check.splitlines()), 4)
 
     def test_always_on_features(self):
         text = render(config.load({}))

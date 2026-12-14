@@ -1,13 +1,14 @@
-"""Download blocklists and build the RPZ zone.
+"""Download blocklists and build the files Unbound loads.
+
+Sources are RPZ zones; see rpz.py.
 
 Run as a short-lived process (as the unbound user) so that downloaded data is
 never parsed by root and its memory is returned when it exits.
 
-The previous zone is replaced only by a complete, validated one, with a rename.
+The previous files are replaced only by complete, validated ones, with a rename.
 """
 
 import hashlib
-import ipaddress
 import json
 import os
 import subprocess
@@ -16,47 +17,17 @@ import tempfile
 import time
 import urllib.request
 
-from . import log
-from .blocklist_names import LOCAL_NAMES, normalise
+from . import log, merge, rpz
 from .config import load, redact
 
 CHANGED, UNCHANGED, FAILED = 0, 10, 1
+FILES = ("zones.conf", "rpz.zone")
+# Bumped when saved files from an older version cannot be reused.
+FORMAT = 2
 
 MAX_DOWNLOAD = 128 * 1024 * 1024
 TIMEOUT = 30            # per socket operation
 DEADLINE = 180          # per source, against a trickling server
-SINK_ADDRESSES = {"0.0.0.0", "127.0.0.1", "::", "::1", "0"}
-ZONE_HEADER = (
-    "$ORIGIN rpz.sdns.\n"
-    "@ 3600 IN SOA localhost. root.localhost. 1 3600 600 86400 60\n"
-    "@ 3600 IN NS localhost.\n"
-)
-
-
-def _is_address(token):
-    try:
-        ipaddress.ip_address(token.split("%", 1)[0])
-        return True
-    except ValueError:
-        return False
-
-
-def parse_line(line):
-    """Return (domains, bad) for one hosts-format or plain-domain line."""
-    tokens = line.split("#", 1)[0].split()
-    if not tokens or tokens[0].startswith("!"):
-        return [], False
-    if len(tokens) == 1:
-        if _is_address(tokens[0]):
-            return [], False
-        name = normalise(tokens[0])
-        return ([name], False) if name else ([], tokens[0].lower() not in LOCAL_NAMES)
-    if tokens[0] in SINK_ADDRESSES:
-        names = [n for n in map(normalise, tokens[1:]) if n and not _is_address(n)]
-        return names, False
-    # A real host mapping is not a block rule; anything else is junk.
-    return [], not _is_address(tokens[0])
-
 
 def download(url, target):
     request = urllib.request.Request(url, headers={"User-Agent": "blocklist-fetch"})
@@ -89,7 +60,8 @@ def count_lines(path):
 
 
 def source_path(directory, url):
-    return os.path.join(directory, "sources", hashlib.sha256(url.encode()).hexdigest()[:32])
+    key = f"{FORMAT}:{url}".encode()
+    return os.path.join(directory, "sources", hashlib.sha256(key).hexdigest()[:32])
 
 
 def fetch_source(url, directory, scratch):
@@ -99,21 +71,23 @@ def fetch_source(url, directory, scratch):
     with open(raw, "wb") as handle:
         download(url, handle)
     good = bad = 0
+    parse = rpz.RpzParser().parse_line
     with open(raw, encoding="utf-8", errors="replace") as lines, \
             open(parsed, "w", encoding="ascii") as out:
         for line in lines:
-            names, is_bad = parse_line(line.lstrip("﻿"))
+            entries, is_bad = parse(line.lstrip("\ufeff"))
             bad += is_bad
-            good += len(names)
-            out.writelines(f"{name}\n" for name in names)
+            good += len(entries)
+            out.writelines(merge.sort_key(*entry) for entry in entries)
     if not good:
-        raise ValueError("no valid domains found")
+        raise ValueError("no RPZ rules found (only RPZ blocklists are supported)")
     if bad > good:
-        raise ValueError(f"mostly invalid content ({bad} bad lines, {good} domains)")
+        raise ValueError(f"mostly invalid content ({bad} bad lines, {good} rules)")
     ordered = os.path.join(scratch, "ordered")
     sort_unique([parsed], ordered)
     os.replace(ordered, source_path(directory, url))
-    log.info(f"blocklist: {redact(url)}: {good} entries, {bad} malformed lines ignored")
+    log.info(f"blocklist: {redact(url)}: {good} entries, "
+             f"{bad} malformed lines ignored")
 
 
 def read_meta(directory):
@@ -133,7 +107,7 @@ def file_digest(path):
 
 
 def update(urls, directory, max_names):
-    zone = os.path.join(directory, "rpz.zone")
+    """max_names is the memory allowed, in units of one RPZ rule."""
     os.makedirs(os.path.join(directory, "sources"), exist_ok=True)
     failed = 0
     with tempfile.TemporaryDirectory(dir=directory, prefix=".work-") as scratch:
@@ -152,19 +126,22 @@ def update(urls, directory, max_names):
             return FAILED
         merged = os.path.join(scratch, "merged")
         sort_unique(available, merged, merge=True)
-        total = count_lines(merged)
-        if total > max_names:
+        candidates = [os.path.join(scratch, name) for name in FILES]
+        with open(merged, encoding="ascii") as lines, \
+                open(candidates[0], "w", encoding="ascii") as zones, \
+                open(candidates[1], "w", encoding="ascii") as rules:
+            zone_count, rule_count = merge.write(lines, zones, rules)
+            for handle in (zones, rules):
+                handle.flush()
+                os.fsync(handle.fileno())
+        total = zone_count + rule_count
+        units = merge.cost(zone_count, rule_count)
+        if units > max_names:
             log.error(
-                f"blocklist: {total} domains exceeds the {max_names} that fit in this "
-                "memory limit; existing list kept. Use smaller lists or more memory."
+                f"blocklist: {total} rules need more memory than this limit leaves "
+                f"({units} of {max_names}); existing list kept. Use smaller lists or more memory."
             )
             return FAILED
-        candidate = os.path.join(scratch, "rpz.zone")
-        with open(merged, encoding="ascii") as names, open(candidate, "w", encoding="ascii") as out:
-            out.write(ZONE_HEADER)
-            out.writelines(f"{name.rstrip()} CNAME .\n" for name in names)
-            out.flush()
-            os.fsync(out.fileno())
 
         # Drop caches of sources that are no longer configured.
         wanted = {os.path.basename(source_path(directory, u)) for u in urls}
@@ -174,19 +151,23 @@ def update(urls, directory, max_names):
 
         meta = os.path.join(scratch, "meta.json")
         with open(meta, "w", encoding="ascii") as out:
-            json.dump({"urls": list(urls), "count": total, "failed": failed}, out)
+            json.dump({"urls": list(urls), "count": units, "domains": total,
+                       "failed": failed, "format": FORMAT}, out)
         os.replace(meta, os.path.join(directory, "meta.json"))
 
-        if file_digest(candidate) == file_digest(zone):
-            log.info(f"blocklist: unchanged, {total} domains")
+        targets = [os.path.join(directory, name) for name in FILES]
+        if all(file_digest(new) == file_digest(old) for new, old in zip(candidates, targets)):
+            log.info(f"blocklist: unchanged, {total} rules")
             return UNCHANGED
-        os.chmod(candidate, 0o644)
-        if os.path.exists(zone):
-            previous = os.path.join(scratch, "previous")
-            os.link(zone, previous)
-            os.replace(previous, zone + ".prev")
-        os.replace(candidate, zone)
-    log.info(f"blocklist: built {total} unique domains from {len(available)}/{len(urls)} sources")
+        for new, old in zip(candidates, targets):
+            os.chmod(new, 0o644)
+            if os.path.exists(old):
+                previous = os.path.join(scratch, "previous")
+                os.link(old, previous)
+                os.replace(previous, old + ".prev")
+            os.replace(new, old)
+    log.info(f"blocklist: built {total} rules ({zone_count} with subdomains) "
+             f"from {len(available)}/{len(urls)} sources")
     return CHANGED
 
 

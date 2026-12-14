@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import blocklist, dynamic, health, log, pkgupdate, resources, unboundconf
+from . import blocklist, dynamic, health, log, merge, pkgupdate, resources, unboundconf
 from .config import ConfigError, load, redact
 
 BLOCKLIST_DIR = f"{unboundconf.STATE_DIR}/blocklist"
@@ -80,8 +80,10 @@ class Supervisor:
             return 0
         for url in self.config.blocklist_urls:
             log.info(f"blocklist: source {redact(url)}")
-        cached = os.path.exists(unboundconf.RPZ_PATH)
-        if cached and blocklist.read_meta(BLOCKLIST_DIR).get("urls") == list(self.config.blocklist_urls):
+        cached = all(map(os.path.exists, unboundconf.BLOCKLIST_PATHS))
+        meta = blocklist.read_meta(BLOCKLIST_DIR)
+        if (cached and meta.get("format") == blocklist.FORMAT
+                and meta.get("urls") == list(self.config.blocklist_urls)):
             log.info("blocklist: starting with the saved list, refreshing in the background")
             self.next_blocklist = time.monotonic() + 5
         else:
@@ -89,11 +91,13 @@ class Supervisor:
             status = self.run_blocklist_now(resources.startup_name_cap(memory))
             ok = status in (blocklist.CHANGED, blocklist.UNCHANGED)
             self.next_blocklist = time.monotonic() + self.blocklist_delay(ok)
-        if not os.path.exists(unboundconf.RPZ_PATH):
+        if not all(map(os.path.exists, unboundconf.BLOCKLIST_PATHS)):
             log.warn("blocklist: nothing downloaded yet; resolving UNFILTERED and retrying")
-            with open(unboundconf.RPZ_PATH, "w", encoding="ascii") as handle:
-                handle.write(blocklist.ZONE_HEADER)
-            os.chmod(unboundconf.RPZ_PATH, 0o644)
+            for path, text in ((unboundconf.ZONES_PATH, ""),
+                               (unboundconf.RPZ_PATH, merge.ZONE_HEADER)):
+                with open(path, "w", encoding="ascii") as handle:
+                    handle.write(text)
+                os.chmod(path, 0o644)
             return 0
         meta = blocklist.read_meta(BLOCKLIST_DIR)
         return meta.get("count", 0)
@@ -217,9 +221,9 @@ class Supervisor:
             log.info("blocklist: new list is live (fast_reload, cache kept)")
             return True
         log.error(f"blocklist: reload failed: {output}")
-        previous = unboundconf.RPZ_PATH + ".prev"
-        if os.path.exists(previous):
-            os.replace(previous, unboundconf.RPZ_PATH)
+        if all(os.path.exists(p + ".prev") for p in unboundconf.BLOCKLIST_PATHS):
+            for path in unboundconf.BLOCKLIST_PATHS:
+                os.replace(path + ".prev", path)
             log.warn("blocklist: restored the previous list")
             self.control("fast_reload")
         return False

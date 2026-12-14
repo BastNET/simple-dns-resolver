@@ -18,8 +18,8 @@ are additions).
 |---|---|---|
 | 1-4 | Public default, IPv4-only, IPv6-only, several CIDRs | Who gets an answer, per protocol; everyone else gets none; unbound not running as root |
 | 5 | Invalid CIDR | Exit status 2 naming the variable |
-| 6-8 | Blocklists off, one, several | NXDOMAIN for listed names only, deduplication |
-| 9 | Download failure | Other sources still apply; unfiltered start if nothing was ever fetched |
+| 6-8 | Blocklists off, one, several | NXDOMAIN for listed names only; RPZ pairs, exact and wildcard-only rules, exceptions, ignored redirects; deduplication |
+| 9 | Download failure | Other sources still apply; a hosts file is refused; unfiltered start if nothing was ever fetched |
 | 10 | Atomic replacement and graceful reload | No query lost and none over 0.5 s during a 50,000 name swap; old list kept after failure and restart |
 | 11-12 | DNSSEC, prefetch | `ad` flag, SERVFAIL on a bogus signature; prefetch counter |
 | 13-14 | Rate limit, cookies | Excess dropped, other clients unaffected, valid cookies limited too |
@@ -53,8 +53,11 @@ The brief's "graceful reload" (22) is covered by test 10.
 * The larger reserve then left room for only 25,000 names when the list was
   small at startup.  Room for 100,000 is now always kept when blocking is on.
 
-The last full run passed 26 of 27; the one failure was test 27's own network
-setup, which was fixed and passed on its own.
+The last full run (RPZ-only blocklists) passed 27 of 28; the one failure was
+wrong expected counts in test 7, which was corrected and passed on its own.
+
+The publish workflow ran on 2026-12-14: the tests of that day's commit passed on
+`linux/amd64` and `linux/arm64`, and both images reached Docker Hub.
 
 ## Benchmarks
 
@@ -96,8 +99,6 @@ Two things in the table are not explained:
 ## Not tested
 
 * Host networking on a real server, and IPv6 from outside the host.
-* `linux/arm64` (the publish workflow tests it; it has not run yet).
 * cgroup v1 on a real v1 host (unit tests only).
-* The GitHub publish workflow.
 * A real dynamic DNS provider.
 * Recursion over IPv6 to the real internet (only to a local server).

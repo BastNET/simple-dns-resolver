@@ -123,12 +123,25 @@ rebinding protection).
 
 ## Blocklists
 
-Accepted lines: hosts format (`0.0.0.0 name`, `127.0.0.1 name`, `::`, `::1`) or
-a bare domain.  Comments, addresses, real host mappings, `localhost` and invalid
-names are ignored.  Adblock syntax is not supported.
+Lists must be in **RPZ** format, which HaGeZi, OISD and most other large
+publishers offer.  Paste the full URL of the RPZ file:
 
-A listed name is blocked **exactly** (subdomains are not implied) and answers
-NXDOMAIN.
+```sh
+BLOCKLIST_URLS=https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/rpz/tif.medium.txt,https://big.oisd.nl/rpz
+```
+
+Hosts files, plain domain lists, AdBlock and dnsmasq lists are **not**
+supported: such a source is rejected with an error in the log.
+
+* Block rules (`CNAME .`, `CNAME *.`, `rpz-drop.`, or `0.0.0.0` / `::`) and
+  exceptions (`rpz-passthru.`) are applied.  Redirects and IP or name server
+  triggers are ignored, so a downloaded list can never decide where a name
+  points.
+* Blocked names answer NXDOMAIN.
+* All lists are merged.  Duplicates, and rules already covered by a wider block,
+  are dropped.  A name together with its `*.` rule is stored as one entry.
+* An exception allows a name and its subdomains inside a wider block, but never
+  unblocks a name that some list blocks by that very name.
 
 * Each source is cached separately.  If one fails, its last good copy is used.
 * A download that is empty, mostly junk, truncated or too large is rejected.
@@ -139,12 +152,19 @@ NXDOMAIN.
   and retries every 5 minutes.
 * Refresh now: `docker kill -s HUP sdns`
 
-A blocked name costs about 1.3 KB (Unbound holds the old and new list during a
-reload and keeps that memory).  Large lists shrink the caches, and a list that
-cannot fit is rejected with an error.  **512 MB holds about 125,000 domains,
-1 GB about 450,000.**  Many popular lists are bigger than 125,000: use 1 GB for
-those.  Cache sizes are set at startup, so restart after switching to much
-bigger lists.
+### How much memory lists need
+
+| Memory limit | Room for | Lists that fit |
+|---|---|---|
+| 512 MB | about 165,000 entries | OISD small (65,000), HaGeZi light (90,000) |
+| 1 GB | about 600,000 entries | HaGeZi pro (235,000), OISD big (215,000), HaGeZi TIF medium (265,000), or TIF medium and OISD big together (400,000 after merging) |
+
+Entry counts are as of December 2026 and lists grow.  An entry is a name,
+usually with its subdomains; names that come without their `*.` rule take a
+third more room.  Unbound holds the old and new list during a reload and keeps
+that memory, which is included here.  Large lists shrink the caches, and lists
+that cannot fit are rejected with an error.  Cache sizes are set at startup, so
+restart after switching to much bigger lists.
 
 ## Memory and CPU
 
@@ -203,9 +223,8 @@ A day is long for an urgent security fix on a monthly schedule.  For one, send
 
 `.github/workflows/publish.yml` rebuilds every three months (and on demand),
 builds for `linux/amd64` and `linux/arm64` on native runners, and runs the unit
-and integration tests on each.  Only if both pass do `latest` and a dated tag
-(`2027-01-01`) move to the new pair.  There are no other tags; the dated ones are
-for going back.  Setup is described at the top of that file.
+and integration tests on each.  Only if both pass does `latest`, the only tag,
+move to the new pair.  Setup is described at the top of that file.
 
 Publishing does not update running containers.  On each node, pull and recreate
 on a schedule, for example weekly from cron:
@@ -215,7 +234,8 @@ docker compose pull && docker compose up -d
 ```
 
 with `image:` in `docker-compose.yml` set to the published name and `build:`
-removed.  To go back, set the previous dated tag.
+removed.  To be able to go back, note the digest you are running (`docker images
+--digests`) and set `image: name@sha256:...`.
 
 ## Health
 

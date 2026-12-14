@@ -9,8 +9,8 @@ LOCAL_NAMES = {
 }
 LABEL = re.compile(r"(?!-)[a-z0-9_-]{1,63}(?<!-)")
 
-def normalise(name):
-    """Return the canonical form of a blockable hostname, or None."""
+def normalise_suffix(name):
+    """Like normalise, but a single label (a top level domain) is allowed."""
     name = name.strip().lower().rstrip(".")
     if not name.isascii():
         try:
@@ -21,8 +21,12 @@ def normalise(name):
     if not name or len(name) > 240 or name in LOCAL_NAMES:
         return None
     labels = name.split(".")
-    if len(labels) < 2 or labels[-1].isdigit():
-        return None
-    if not all(LABEL.fullmatch(label) for label in labels):
+    if labels[-1].isdigit() or not all(LABEL.fullmatch(label) for label in labels):
         return None
     return name
+
+
+def normalise(name):
+    """Return the canonical form of a blockable hostname, or None."""
+    name = normalise_suffix(name)
+    return name if name and "." in name else None

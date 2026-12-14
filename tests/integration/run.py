@@ -37,6 +37,11 @@ def conf():
     return docker("exec", RES, "cat", "/run/sdns/unbound.conf").stdout
 
 
+def zone(*names):
+    """An RPZ list blocking exactly these names."""
+    return "".join(f"{name} CNAME .\n" for name in names)
+
+
 @test
 def t01_default_public_resolver():
     lab.resolver()
@@ -100,7 +105,7 @@ def t05_invalid_cidr_stops_the_container():
 
 @test
 def t06_blocklists_disabled():
-    lab.write("lists/a.txt", "0.0.0.0 n1.bench.test\n")
+    lab.write("lists/a.rpz", zone("n1.bench.test"))
     lab.resolver({"BLOCKLIST_URLS": ""})
     expect(answers("a", RES4), "NOERROR", "nothing blocked")
     assert "blocklist: disabled" in logs(RES)
@@ -109,34 +114,51 @@ def t06_blocklists_disabled():
 
 @test
 def t07_one_blocklist():
-    lab.write("lists/a.txt", "# hosts\n0.0.0.0 n1.bench.test\n127.0.0.1 localhost\n"
-                             "garbage line here\n10.0.0.1\n0.0.0.0 n2.bench.test\n")
-    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.txt"})
+    # A header, a pair, exact and wildcard-only rules, an exception, a redirect.
+    lab.write("lists/a.rpz", "$TTL 60\n@ SOA localhost. root.localhost. 1 60 60 60 60\n"
+              "  NS localhost.\nn1.bench.test CNAME .\nw.bench.test CNAME .\n"
+              "*.w.bench.test CNAME .\nok.w.bench.test CNAME rpz-passthru.\n"
+              "n2.bench.test CNAME .\n*.n3.bench.test CNAME .\n"
+              "n5.bench.test CNAME elsewhere.example.\n")
+    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.rpz"})
     expect(answers("a", RES4), "NXDOMAIN", "blocked")
     expect(answers("a", RES6, "n2.bench.test"), "NXDOMAIN", "blocked over v6")
     expect(lab.status("+tcp", "n1.bench.test"), "NXDOMAIN", "blocked over TCP")
     expect(lab.status("N1.Bench.TEST"), "NXDOMAIN", "case")
-    expect(answers("a", RES4, "n3.bench.test"), "NOERROR", "not listed")
-    assert "built 2 unique domains" in logs(RES), logs(RES)
+    expect(answers("a", RES4, "n4.bench.test"), "NOERROR", "not listed")
+    expect(answers("a", RES4, "x.n3.bench.test"), "NXDOMAIN", "below only")
+    expect(answers("a", RES4, "n3.bench.test"), "NOERROR", "below only spares the name")
+    expect(lab.status("w.bench.test"), "NXDOMAIN", "pair: the name")
+    expect(lab.status("u1.w.bench.test", "TXT"), "NXDOMAIN", "pair: subdomain")
+    expect(lab.status("a.b.w.bench.test", "TXT"), "NXDOMAIN", "pair: deeper")
+    expect(lab.status("ok.w.bench.test", "TXT"), "NOERROR", "exception")
+    out = lab.dig("n5.bench.test")
+    assert "203.0.113.6" in out and "elsewhere" not in out, "a redirect was applied: " + out
+    assert "a.rpz: 6 entries" in logs(RES), logs(RES)
+    assert "built 5 rules (2 with subdomains)" in logs(RES), logs(RES)
 
 
 @test
 def t08_multiple_blocklists():
-    lab.write("lists/a.txt", "0.0.0.0 n1.bench.test\n0.0.0.0 n2.bench.test\n")
-    lab.write("lists/b.txt", "N2.bench.test\nn3.bench.test\n")
-    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.txt,http://{AUTH4}:8000/b.txt"})
+    lab.write("lists/a.rpz", zone("n1.bench.test", "n2.bench.test"))
+    lab.write("lists/b.rpz", zone("N2.bench.test", "n3.bench.test"))
+    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.rpz,http://{AUTH4}:8000/b.rpz"})
     for name in ("n1", "n2", "n3"):
         expect(answers("a", RES4, f"{name}.bench.test"), "NXDOMAIN", name)
     expect(answers("a", RES4, "n4.bench.test"), "NOERROR", "not listed")
-    assert "built 3 unique domains from 2/2 sources" in logs(RES)
+    assert "built 3 rules (0 with subdomains) from 2/2 sources" in logs(RES)
 
 
 @test
 def t09_download_failure():
-    lab.write("lists/a.txt", "n1.bench.test\n")
-    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.txt,http://{AUTH4}:8000/missing"})
+    lab.write("lists/a.rpz", zone("n1.bench.test"))
+    lab.write("lists/hosts", "0.0.0.0 n2.bench.test\n")
+    lab.resolver({"BLOCKLIST_URLS": ",".join(
+        f"http://{AUTH4}:8000/{name}" for name in ("a.rpz", "missing", "hosts"))})
     expect(answers("a", RES4), "NXDOMAIN", "good source still applies")
+    expect(answers("a", RES4, "n2.bench.test"), "NOERROR", "a hosts file is refused")
     assert "missing failed: HTTP Error 404" in logs(RES), logs(RES)
+    assert "hosts failed: no RPZ rules found" in logs(RES), logs(RES)
     # Nothing reachable at first start: resolve unfiltered rather than not at all.
     lab.resolver({"BLOCKLIST_URLS": "http://172.31.53.250:8000/x"})
     expect(answers("a", RES4), "NOERROR", "unfiltered")
@@ -145,13 +167,13 @@ def t09_download_failure():
 
 @test
 def t10_atomic_replacement_and_graceful_reload():
-    url = f"http://{AUTH4}:8000/a.txt"
-    lab.write("lists/a.txt", "n1.bench.test\n")
+    url = f"http://{AUTH4}:8000/a.rpz"
+    lab.write("lists/a.rpz", zone("n1.bench.test"))
     lab.resolver({"BLOCKLIST_URLS": url, "MAX_QPS": "0"})
     expect(answers("a", RES4), "NXDOMAIN", "before")
     expect(answers("a", RES4, "n2.bench.test"), "NOERROR", "before")
 
-    lab.write("lists/a.txt", "n2.bench.test\n" + "".join(f"x{i}.invalid.test\n" for i in range(50000)))
+    lab.write("lists/a.rpz", zone("n2.bench.test", *(f"x{i}.invalid.test" for i in range(50000))))
     lab.run("a", "sh", "-c", "echo 'n3.bench.test A' > /tmp/q")
     import threading
     load = {}
@@ -169,7 +191,7 @@ def t10_atomic_replacement_and_graceful_reload():
     expect(answers("a", RES4), "NOERROR", "n1 unblocked")
     expect(answers("a", RES4, "n2.bench.test"), "NXDOMAIN", "n2 blocked")
 
-    os.unlink(os.path.join(lab.lists, "a.txt"))
+    os.unlink(os.path.join(lab.lists, "a.rpz"))
     docker("kill", "-s", "HUP", RES)
     wait_log(RES, "keeping its last good copy", timeout=30)
     time.sleep(2)
@@ -413,8 +435,8 @@ def t22_failed_update_keeps_resolving():
 
 @test
 def t23_graceful_shutdown():
-    lab.write("lists/a.txt", "n1.bench.test\n")
-    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.txt"})
+    lab.write("lists/a.rpz", zone("n1.bench.test"))
+    lab.resolver({"BLOCKLIST_URLS": f"http://{AUTH4}:8000/a.rpz"})
     start = time.monotonic()
     docker("stop", "-t", "30", RES)
     took = time.monotonic() - start
@@ -442,11 +464,10 @@ def t24_published_ports_on_the_bridge():
 def t25_large_blocklist_full_cache_at_512m():
     """Worst case for memory: a full list, a full cache, reloads and updates."""
     names = 122_000
-    env = {"MAX_QPS": "0", "BLOCKLIST_URLS": f"http://{AUTH4}:8000/big.txt"}
+    env = {"MAX_QPS": "0", "BLOCKLIST_URLS": f"http://{AUTH4}:8000/big.rpz"}
 
     def publish(prefix):
-        lab.write("lists/big.txt",
-                  "".join(f"0.0.0.0 {prefix}{i}.blocked.test\n" for i in range(names)))
+        lab.write("lists/big.rpz", zone(*(f"{prefix}{i}.blocked.test" for i in range(names))))
 
     def fill():
         lab.run("a", "python3", "-c",

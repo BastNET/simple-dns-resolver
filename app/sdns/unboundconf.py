@@ -6,6 +6,8 @@ CONF_PATH = f"{RUN_DIR}/unbound.conf"
 CONTROL_SOCKET = f"{RUN_DIR}/unbound.ctl"
 TRUST_ANCHOR = f"{STATE_DIR}/root.key"
 RPZ_PATH = f"{STATE_DIR}/blocklist/rpz.zone"
+ZONES_PATH = f"{STATE_DIR}/blocklist/zones.conf"
+BLOCKLIST_PATHS = (ZONES_PATH, RPZ_PATH)
 EXTRA_CONF_DIR = "/etc/sdns/conf.d"
 
 PRIVATE_RANGES = (
@@ -26,12 +28,12 @@ def access_control(config, dynamic=()):
 
 
 def without_zones(text):
-    """The configuration minus the rpz section."""
+    """The configuration minus the blocklist files."""
     result, skipping = [], False
     for line in text.splitlines(keepends=True):
         if not line.startswith(" "):
             skipping = line.startswith("rpz:")
-        if not skipping:
+        if not skipping and ZONES_PATH not in line:
             result.append(line)
     return "".join(result)
 
@@ -131,6 +133,8 @@ def render(config, sizing, *, blocking, listen_v6, query_v6, control_socket=CONT
 
     lines = ["# Generated at container start.  Edits are overwritten.", "server:"]
     lines += [f"    {key}: {value}" for key, value in server]
+    if blocking:
+        lines.append(f'    include: "{ZONES_PATH}"')
     lines += [
         "remote-control:",
         "    control-enable: yes",
