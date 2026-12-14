@@ -329,7 +329,7 @@ Every `STATS_INTERVAL` one line goes to `docker logs`, covering the time since
 the previous one:
 
 ```
-stats 5m: q=1500 qps=5.0 hit=80% nx=45 fail=2 limited=7 rec=82ms mem=153M
+stats 5m: q=1500 qps=5.0 hit=80% nx=45 fail=2 limited=7 rec=82ms cache=2600/16700 3.5M/16M mem=153M
 ```
 
 | | |
@@ -340,6 +340,7 @@ stats 5m: q=1500 qps=5.0 hit=80% nx=45 fail=2 limited=7 rec=82ms mem=153M
 | `fail` | SERVFAIL answers |
 | `limited` | Queries over `MAX_QPS` |
 | `rec` | Average recursion time, for answers that were not cached |
+| `cache` | Answers/record sets cached now, then the memory they use and their limit |
 | `mem` | Unbound's memory |
 
 Totals only: no client addresses or query names.  The resolver's own health

@@ -489,6 +489,8 @@ def t22c_periodic_stats():
     queries = int(re.search(r" q=(\d+)", line)[1])
     blocked = int(re.search(r" nx=(\d+)", line)[1])
     assert queries >= 10 and blocked >= 5 and "mem=" in line, line
+    cache = re.search(r" cache=(\d+)/(\d+) [0-9.]+M/\d+M ", line)
+    assert cache and int(cache[1]) > 0 and int(cache[2]) > 0, "cache use: " + line
     assert A4 not in line and "bench" not in line, "addresses or names in the stats: " + line
 
 
@@ -789,6 +791,13 @@ def t28_certificates_are_issued_shared_and_guarded():
         done = int(re.search(r"Queries completed:\s+(\d+)", out)[1])
         print(f"      DoT with MAX_QPS=20: {done} of {sent} answered")
         assert done / sent < 0.5, f"the rate limit does not apply to DoT: {done}/{sent}"
+
+        # Clients that fail the handshake are not reported by default.
+        lab.run("b", "python3", "-c", "import socket, time\n"
+                f"for port in (853, 443):\n    s = socket.create_connection(('{RES4}', port), 3)\n"
+                "    s.send(bytes((22, 3, 1, 2, 0, 1))); time.sleep(0.5); s.close()\n")
+        time.sleep(2)
+        assert "handshake" not in logs(nodes[0]), logs(nodes[0])
 
         # What a renewal relies on: fast_reload alone serves the new files.
         before = served(RES4), served(RES4, 443)

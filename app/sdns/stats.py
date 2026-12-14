@@ -15,7 +15,7 @@ def read_rss_mib(pid):
     return None
 
 
-def summary(output, rss_mib):
+def summary(output, rss_mib, cache_mib=None):
     """One line from "unbound-control stats", which counts since the last call."""
     values = {}
     for line in output.splitlines():
@@ -41,6 +41,11 @@ def summary(output, rss_mib):
     ]
     if misses:
         parts.append(f"rec={1000 * values.get('total.recursion.time.avg', 0):.0f}ms")
+    # Answers and record sets cached now, and what they take of what they may.
+    if "msg.cache.count" in values and cache_mib:
+        used = count("mem.cache.message") + count("mem.cache.rrset")
+        parts.append(f"cache={count('msg.cache.count')}/{count('rrset.cache.count')} "
+                     f"{used / 2**20:.1f}M/{cache_mib}M")
     if rss_mib is not None:
         parts.append(f"mem={rss_mib}M")
     return f"stats {seconds / 60:.0f}m: " + " ".join(parts)

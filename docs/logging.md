@@ -5,7 +5,7 @@ one form: time, program (`sdns`, `unbound`, `apt` or `certbot`), level (`INFO`,
 `WARN`, `ERROR`, `DEBUG`), message.
 
 The samples below were captured from the image with Unbound 1.26.3 on
-2026-12-14.  Client addresses are replaced by `192.0.2.7`.
+2026-12-14, apart from the field descriptions' example line.  Client addresses are replaced by `192.0.2.7`.
 
 ## Log levels
 
@@ -15,7 +15,7 @@ at every level.
 
 | `LOG_LEVEL` | Unbound logs | Client addresses | Queried names |
 |---|---|---|---|
-| `0` (default) | Errors only | **No** | **No** |
+| `0` (default) | Errors only, without failed handshakes | **No** | **No** |
 | `1` | Also startup, rate limiting, failed handshakes | Yes, in those two | Yes, for rate limited clients |
 | `2` | Also every step of resolving | As at 1 | **Yes, every name looked up** |
 | `3` to `5` | Debugging detail | Yes | Yes |
@@ -39,8 +39,6 @@ were provoked in a second run and added here.
 [sdns] INFO unbound: starting version 1.26.3-0+deb13u1
 [unbound] INFO start of service (unbound 1.26.3).
 [sdns] INFO ready: listening on port 53, UDP and TCP
-[unbound] ERROR ssl handshake failed: channel closed
-[unbound] ERROR ssl handshake failed crypto error:0A000418:SSL routines::tlsv1 alert unknown ca
 [sdns] INFO health: OK (resolving)
 [sdns] INFO stats 1m: q=65 qps=1.1 hit=91% nx=3 fail=0 limited=55 rec=44ms mem=111M
 ```
@@ -51,7 +49,9 @@ were provoked in a second run and added here.
 [unbound] INFO init module 0: validator
 [unbound] INFO init module 1: iterator
 [unbound] INFO ip_ratelimit exceeded 192.0.2.7 2 over-the-limit.example.com. IN A
+[unbound] ERROR ssl handshake failed: channel closed
 [unbound] INFO ssl handshake failed 192.0.2.7 port 59652
+[unbound] ERROR ssl handshake failed crypto error:0A000418:SSL routines::tlsv1 alert unknown ca
 ```
 
 It also prints Unbound's counters and a latency histogram for each thread when
@@ -75,7 +75,9 @@ another node, or of whoever sends a message that does not match
 `CLUSTER_SECRET`.  These are not DNS clients.
 
 A failed handshake is nearly always the other side's doing: a port scanner, a
-client that gave up, or one that does not trust the certificate.
+client that gave up, or one that does not trust the certificate.  `LOG_LEVEL=0`
+leaves these lines out; if clients cannot connect over DoT or DoH, set `1` to
+see them.
 
 ## Statistics
 
@@ -85,7 +87,7 @@ Every `STATS_INTERVAL` (default `5m`, at least `60s`, `0` turns it off) one
 line covers the time since the previous one:
 
 ```
-[sdns] INFO stats 5m: q=1500 qps=5.0 hit=80% nx=45 fail=2 limited=7 rec=82ms mem=153M
+[sdns] INFO stats 5m: q=1500 qps=5.0 hit=80% nx=45 fail=2 limited=7 rec=82ms cache=2600/16700 3.5M/16M mem=153M
 ```
 
 | | |
@@ -96,6 +98,7 @@ line covers the time since the previous one:
 | `fail` | SERVFAIL answers |
 | `limited` | Queries over the rate limit |
 | `rec` | Average recursion time, for answers that were not cached |
+| `cache` | Answers/record sets cached now, then the memory they use and their limit |
 | `mem` | Unbound's memory |
 
 Totals only: no addresses or names.  The resolver's own health checks are
@@ -121,10 +124,17 @@ num.answer.rcode.NXDOMAIN=2
 num.query.type.A=2
 num.query.tls=0
 num.query.https=0
+mem.cache.message=134163
 mem.cache.rrset=152927
+msg.cache.count=26
+rrset.cache.count=167
+key.cache.count=9
+infra.cache.count=44
 ```
 
-The counters run since the last statistics line.  Use `stats_noreset`: plain
+`*.cache.count` is what is cached now (`msg`: answers, `rrset`: record sets,
+`infra`: authoritative servers remembered) and `mem.cache.*` the bytes used.  The
+other counters run since the last statistics line.  Use `stats_noreset`: plain
 `stats` clears them, and the next line would then miss what you read.
 
 ### Unbound's own statistics logging

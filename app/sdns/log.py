@@ -32,11 +32,14 @@ def error(msg):
     _emit("ERROR", msg)
 
 
-def relay(stream, tag):
-    """Log another program's output, a line at a time, until it closes."""
+def relay(stream, tag, skip=None):
+    """Log another program's output, a line at a time, until it closes.
+
+    Lines containing skip are dropped.
+    """
     for raw in stream:
         line = raw.decode("utf-8", "replace").rstrip()
-        if not line:
+        if not line or (skip and skip in line):
             continue
         match = _UNBOUND.match(line)
         if match:

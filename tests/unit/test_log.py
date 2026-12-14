@@ -32,6 +32,14 @@ class Format(unittest.TestCase):
             "[unbound] ERROR could not open ports",
             "[unbound] INFO a line in no known form"])
 
+    def test_lines_to_skip_are_dropped(self):
+        stream = io.BytesIO(
+            b"Dec 14 17:10:01 unbound[11:0] error: ssl handshake failed: channel closed\n"
+            b"Dec 14 17:10:03 unbound[11:0] error: could not open ports\n")
+        self.assertEqual(
+            self.capture(lambda: log.relay(stream, "unbound", "ssl handshake failed")),
+            ["[unbound] ERROR could not open ports"])
+
     def test_every_line_of_a_message_is_marked(self):
         self.assertEqual(self.capture(lambda: log.error("one\ntwo")),
                          ["[sdns] ERROR one", "[sdns] ERROR two"])

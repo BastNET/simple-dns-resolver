@@ -21,6 +21,9 @@ ROOT_KEY_SOURCE = "/usr/share/dns/root.key"
 
 HEALTH_EVERY = 60
 OPEN_FILES = 65536
+# Unbound reports these as errors at every verbosity.  On a public server they
+# are port scanners and clients that hang up, so LOG_LEVEL=0 leaves them out.
+HANDSHAKE_NOISE = "ssl handshake failed"
 UPDATE_CHECK_EVERY = 3600
 UPDATE_RETRY_AFTER = 6 * 3600
 BLOCKLIST_RETRY_AFTER = 300
@@ -230,8 +233,9 @@ class Supervisor:
         self.unbound = subprocess.Popen(
             ["unbound", "-d", "-c", unboundconf.CONF_PATH],
             env={**os.environ, "MALLOC_ARENA_MAX": "2"}, stderr=subprocess.PIPE)
+        skip = HANDSHAKE_NOISE if self.config.log_level == 0 else None
         self.unbound_log = threading.Thread(
-            target=log.relay, args=(self.unbound.stderr, "unbound"), daemon=True)
+            target=log.relay, args=(self.unbound.stderr, "unbound", skip), daemon=True)
         self.unbound_log.start()
 
     def finish_unbound_log(self):
@@ -472,7 +476,8 @@ class Supervisor:
     def report_stats(self):
         ok, output = self.control("stats")  # also resets the counters
         if ok:
-            log.info(stats.summary(output, stats.read_rss_mib(self.unbound.pid)))
+            log.info(stats.summary(output, stats.read_rss_mib(self.unbound.pid),
+                                   self.sizing.msg_mib + self.sizing.rrset_mib))
         else:
             log.warn(f"stats: unavailable: {output}")
         self.next_stats = time.monotonic() + self.config.stats_interval
