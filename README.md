@@ -248,3 +248,8 @@ The integration tests and benchmarks name what they create `sdns-test*` /
 `sdns-it-*` and publish nothing beyond `127.0.0.1`.  One run at a time.  The
 update test downloads an old system from snapshot.debian.org.  Results:
 [docs/testing.md](docs/testing.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE).  Unbound, Debian and the other software in the
+image keep their own licenses.
