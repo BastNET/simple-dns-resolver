@@ -5,10 +5,22 @@ export DEBIAN_FRONTEND=noninteractive
 env_file=/root/sdns/.env
 
 # Ask first, so the rest runs unattended.  An existing .env is kept.
-read -rp "SSH public key for root, to turn password logins off (empty: leave as is): " ssh_key < /dev/tty
-if [ -n "$ssh_key" ] && ! { [[ $ssh_key =~ ^(ssh-|ecdsa-|sk-) ]] && ssh-keygen -l -f - <<< "$ssh_key" >/dev/null 2>&1; }; then
-    echo "That is not an SSH public key.  It is the one line in a .pub file." >&2
-    exit 1
+# Password logins go off only with a key to log in by: one root has already, or
+# one that is pasted here.
+ssh_key="" passwords_off=""
+if [ -f /root/.ssh/authorized_keys ] \
+        && grep -v '^[[:space:]]*#' /root/.ssh/authorized_keys | grep -qE '(^|[[:space:]])(ssh-|ecdsa-|sk-)'; then
+    read -rp "Root already has an SSH key.  Turn off password logins (be sure that key works)? [y/N]: " answer < /dev/tty
+    if [[ $answer =~ ^[Yy] ]]; then passwords_off=yes; fi
+else
+    read -rp "SSH public key for root, to turn password logins off (empty: leave as is): " ssh_key < /dev/tty
+    if [ -n "$ssh_key" ]; then
+        if ! { [[ $ssh_key =~ ^(ssh-|ecdsa-|sk-) ]] && ssh-keygen -l -f - <<< "$ssh_key" >/dev/null 2>&1; }; then
+            echo "That is not an SSH public key.  It is the one line in a .pub file." >&2
+            exit 1
+        fi
+        passwords_off=yes
+    fi
 fi
 if [ ! -f "$env_file" ]; then
     read -rp "Name for DoT and DoH (empty: plain DNS only): " domain < /dev/tty
@@ -89,15 +101,15 @@ fi
 systemctl daemon-reload
 systemctl enable --now monthly-reboot-check.timer systemd-timesyncd cron docker tuned vnstat
 
-# SSH by key only, if one was given
+# SSH by key only, if asked for
 if [ -n "$ssh_key" ]; then
     install -m 0700 -d /root/.ssh
     touch /root/.ssh/authorized_keys
     chmod 600 /root/.ssh/authorized_keys
-    if ! grep -qxF -- "$ssh_key" /root/.ssh/authorized_keys; then
-        # On its own line, also if the file does not end with a newline.
-        printf '\n%s\n' "$ssh_key" >> /root/.ssh/authorized_keys
-    fi
+    # On its own line, also if the file does not end with a newline.
+    printf '\n%s\n' "$ssh_key" >> /root/.ssh/authorized_keys
+fi
+if [ -n "$passwords_off" ]; then
     # sshd takes the first value it reads, so this file sorts before the others.
     printf '%s\n' "PermitRootLogin prohibit-password" "PubkeyAuthentication yes" \
         "PasswordAuthentication no" "KbdInteractiveAuthentication no" \
