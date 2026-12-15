@@ -347,16 +347,17 @@ builds for `linux/amd64` and `linux/arm64` on native runners, and runs the unit
 and integration tests on each.  Only if both pass does `latest`, the only tag,
 move to the new pair.  Setup is described at the top of that file.
 
-Publishing does not update running containers.  On each node, pull and recreate
-on a schedule, for example weekly from cron:
+Publishing does not update running containers.  `docker-compose.yml` uses the
+published image with `pull_policy: always`, so on each node, from cron for
+example, this pulls a newer image and recreates the container only if there is
+one:
 
 ```sh
-docker compose pull && docker compose up -d
+docker compose up -d --quiet-pull
 ```
 
-with `image:` in `docker-compose.yml` set to the published name and `build:`
-removed.  To be able to go back, note the digest you are running (`docker images
---digests`) and set `image: name@sha256:...`.
+To be able to go back, note the digest you are running (`docker images
+--digests`) and set `image: bastnet/sdns-res@sha256:...`.
 
 ## Logs
 

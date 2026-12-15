@@ -2,11 +2,12 @@
 # ALLOW setting and the per-client rate limit depend on, on both IPv4 and IPv6.
 # Port 53 on the host must be free.  Set ALLOW (who may query) in .env first;
 # the container does not start without it.  With TLS_DOMAIN set, ports 80, 443
-# and 853 are used too.
+# and 853 are used too.  The image is the published one; to build it from this
+# folder instead, replace "image" and "pull_policy" with "build: .".
 services:
   resolver:
-    build: .
-    image: sdns:latest
+    image: bastnet/sdns-res:latest
+    pull_policy: always    # "docker compose up -d" pulls a newer image first
     container_name: sdns
     restart: unless-stopped
     network_mode: host
