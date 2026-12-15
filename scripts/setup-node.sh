@@ -129,12 +129,13 @@ curl -fsSL https://install.crowdsec.net | sh
 # Two steps: the bouncer asks crowdsec for its key as it is installed, so
 # crowdsec has to be set up first.
 apt-get install -y crowdsec
-apt-get install -y crowdsec-firewall-bouncer-nftables
-if ! cscli bouncers list -o raw | grep -q firewall; then    # no key was made: do it here
+# Without a key it cannot start, so this may fail; the next lines then make one.
+apt-get install -y crowdsec-firewall-bouncer-nftables || true
+if ! cscli bouncers list -o raw | grep -q firewall; then
     key=$(cscli bouncers add firewall-bouncer -o raw)
     sed -i "s|^api_key:.*|api_key: $key|" /etc/crowdsec/bouncers/crowdsec-firewall-bouncer.yaml
-    systemctl restart crowdsec-firewall-bouncer
 fi
+dpkg --configure -a
 
 # The resolver
 mkdir -p /root/sdns
