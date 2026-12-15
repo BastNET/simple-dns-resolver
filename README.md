@@ -49,8 +49,10 @@ HaGeZi threat list you chose, and sets up:
 * **Host**: UTC, `systemd-timesyncd`, swap, and port 53 freed from
   `systemd-resolved`.
 
-Run again, it keeps `/root/sdns/.env` and the reboot day but writes
-`docker-compose.yml` anew.  Keep your SSH session open until a second login
+Run again, it keeps `/root/sdns/.env` and writes `docker-compose.yml` anew.  It
+shows the package update day and the reboot day in use and asks only for those
+two: Enter keeps a day, a number changes it (update day 1-28, reboot day 1-14,
+and 14 days later).  Keep your SSH session open until a second login
 works.  A provider's own firewall has to allow the same ports.
 
 ## Settings

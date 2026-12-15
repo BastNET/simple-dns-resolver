@@ -4,6 +4,17 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 env_file=/root/sdns/.env
 
+# Ask for a number from 1 to $2 into $reply; empty is allowed.
+ask_day() {
+    while true; do
+        read -rp "$1" reply < /dev/tty
+        if [ -z "$reply" ] || { [[ $reply =~ ^[0-9]+$ ]] && [ "$reply" -ge 1 ] && [ "$reply" -le "$2" ]; }; then
+            return
+        fi
+        echo "Enter a number from 1 to $2, or nothing."
+    done
+}
+
 # Ask first, so the rest runs unattended.  An existing .env is kept.
 # Password logins go off only with a key to log in by: one root has already, or
 # one that is pasted here.
@@ -30,19 +41,30 @@ if [ ! -f "$env_file" ]; then
     echo "  2) medium  289,000 domains, fits 1 GB"
     echo "  3) mini    127,000 domains, fits 512 MB"
     read -rp "Choose 1, 2 or 3 [1]: " list < /dev/tty
-    while true; do
-        read -rp "Day of the month (1-28) for package updates in the container (empty: random): " update_day < /dev/tty
-        if [ -z "$update_day" ] || { [[ $update_day =~ ^[0-9]+$ ]] && [ "$update_day" -ge 1 ] && [ "$update_day" -le 28 ]; }; then
-            break
-        fi
-        echo "Enter a number from 1 to 28, or nothing."
-    done
+    ask_day "Day of the month (1-28) for package updates in the container (empty: random): " 28
+    update_day=$reply
     read -rsp "Cluster secret, the same on every node (empty: one node): " secret < /dev/tty
     echo
     peers=""
     if [ -n "$secret" ]; then
         read -rp "Addresses of all nodes (empty: those the name resolves to): " peers < /dev/tty
     fi
+else
+    # Run again: show the days in use and let them be changed.
+    current=$(sed -n "s/^AUTO_UPDATE_DAY=['\"]*\([0-9]*\).*/\1/p" "$env_file")
+    if [ -z "$current" ]; then
+        current=$(docker compose -f /root/sdns/docker-compose.yml exec -T sdns cat /var/lib/sdns/update-day \
+            2>/dev/null | tr -dc '0-9' || true)
+    fi
+    ask_day "Day of the month (1-28) for package updates in the container [now ${current:-a random day, not known yet}; Enter keeps it]: " 28
+    update_day=$reply
+fi
+timer=/etc/systemd/system/monthly-reboot-check.timer
+reboot_day=""
+if [ -f "$timer" ]; then
+    current=$(sed -n 's/^OnCalendar=\*-\*-\([0-9]*\),.*/\1/p' "$timer")
+    ask_day "Reboot day of the host (1-14, and 14 days later) [now ${current:-unknown}; Enter keeps it]: " 14
+    reboot_day=$reply
 fi
 
 apt-get update
@@ -95,9 +117,8 @@ Description=Reboot if an update needs it
 Type=oneshot
 ExecStart=/bin/sh -c 'if [ -f /var/run/reboot-required ]; then systemctl reboot; fi'
 EOF
-timer=/etc/systemd/system/monthly-reboot-check.timer
-if [ ! -f "$timer" ]; then          # the day is kept when run again
-    day=$((RANDOM % 14 + 1))
+if [ ! -f "$timer" ] || [ -n "$reboot_day" ]; then   # kept when run again, unless changed
+    day=${reboot_day:-$((RANDOM % 14 + 1))}
     cat > "$timer" <<EOF
 [Unit]
 Description=Check for a needed reboot twice a month
@@ -198,6 +219,12 @@ CLUSTER_SECRET='$secret'
 CLUSTER_PEERS='$peers'
 EOF
     )
+elif [ -n "$update_day" ]; then
+    if grep -q '^AUTO_UPDATE_DAY=' "$env_file"; then
+        sed -i "s/^AUTO_UPDATE_DAY=.*/AUTO_UPDATE_DAY='$update_day'/" "$env_file"
+    else
+        printf "AUTO_UPDATE_DAY='%s'\n" "$update_day" >> "$env_file"
+    fi
 fi
 (cd /root/sdns && docker compose up -d)
 
