@@ -25,6 +25,18 @@ fi
 if [ ! -f "$env_file" ]; then
     read -rp "Name for DoT and DoH (empty: plain DNS only): " domain < /dev/tty
     read -rp "Who may query [0.0.0.0/0 = everyone]: " allow < /dev/tty
+    echo "Blocklist size (this host has $(free -m | awk '/^Mem:/ {print $2}') MiB of memory):"
+    echo "  1) full    846,000 domains, needs about 2 GB"
+    echo "  2) medium  289,000 domains, fits 1 GB"
+    echo "  3) mini    127,000 domains, fits 512 MB"
+    read -rp "Choose 1, 2 or 3 [1]: " list < /dev/tty
+    while true; do
+        read -rp "Day of the month (1-28) for package updates in the container (empty: random): " update_day < /dev/tty
+        if [ -z "$update_day" ] || { [[ $update_day =~ ^[0-9]+$ ]] && [ "$update_day" -ge 1 ] && [ "$update_day" -le 28 ]; }; then
+            break
+        fi
+        echo "Enter a number from 1 to 28, or nothing."
+    done
     read -rsp "Cluster secret, the same on every node (empty: one node): " secret < /dev/tty
     echo
     peers=""
@@ -169,11 +181,18 @@ volumes:
   sdns-state:
 EOF
 if [ ! -f "$env_file" ]; then
+    hagezi=https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/rpz
+    case "${list:-1}" in
+        2) blocklist="$hagezi/tif.medium.txt" ;;
+        3) blocklist="$hagezi/tif.mini.txt" ;;
+        *) blocklist="$hagezi/tif-1.txt,$hagezi/tif-2.txt" ;;
+    esac
     (
         umask 077
         cat > "$env_file" <<EOF
 ALLOW='${allow:-0.0.0.0/0}'
-BLOCKLIST_URLS='https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/rpz/tif-1.txt,https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/rpz/tif-2.txt'
+BLOCKLIST_URLS='$blocklist'
+AUTO_UPDATE_DAY='$update_day'
 TLS_DOMAIN='$domain'
 CLUSTER_SECRET='$secret'
 CLUSTER_PEERS='$peers'

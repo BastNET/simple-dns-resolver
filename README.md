@@ -32,11 +32,13 @@ curl -fsSLO https://raw.githubusercontent.com/BastNET/simple-dns-resolver/main/s
 | SSH public key for root (if it has none) | SSH stays as it is.  A pasted key is added and password logins are turned off for every user |
 | Name for DoT and DoH | Plain DNS only |
 | Who may query (`ALLOW`) | **Everyone** (`0.0.0.0/0`, IPv4) |
+| Blocklist size: 1 full, 2 medium, 3 mini | **Full** (846,000 domains, about 2 GB of memory).  Medium (289,000) fits 1 GB, mini (127,000) fits 512 MB |
+| Day of the month (1-28) for package updates in the container | A random day, kept |
 | `CLUSTER_SECRET` | One node |
 | `CLUSTER_PEERS`, asked if there is a secret | The addresses the name resolves to |
 
 It installs Docker and starts the published image from `/root/sdns` with the two
-HaGeZi threat lists, and sets up:
+HaGeZi threat list you chose, and sets up:
 
 * **Firewall** (`ufw`, IPv4 only): 53, 80, 443 and 853 open, SSH on 22 rate
   limited; also CrowdSec.
