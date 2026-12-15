@@ -28,7 +28,8 @@ curl -fsSLO https://raw.githubusercontent.com/BastNET/simple-dns-resolver/main/s
 
 | Question | Empty answer |
 |---|---|
-| SSH public key for root | SSH stays as it is.  With a key, password logins are turned off for every user |
+| Turn off password logins? (if root has a key) | No: SSH stays as it is.  `y` turns them off for every user |
+| SSH public key for root (if it has none) | SSH stays as it is.  A pasted key is added and password logins are turned off for every user |
 | Name for DoT and DoH | Plain DNS only |
 | Who may query (`ALLOW`) | **Everyone** (`0.0.0.0/0`, IPv4) |
 | `CLUSTER_SECRET` | One node |
