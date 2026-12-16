@@ -81,6 +81,17 @@ class Finder(unittest.TestCase):
         self.assertIs(cluster.finder(()), cluster.peer_addresses)
 
 
+class OwnAddresses(unittest.TestCase):
+    def test_finds_at_least_one_address_here(self):
+        # This machine has a default route (tests need the network), so at
+        # least the v4 address should come back.
+        self.assertTrue(cluster.own_addresses())
+
+    def test_no_route_is_just_left_out(self):
+        with mock.patch.object(cluster.socket, "socket", side_effect=OSError):
+            self.assertEqual(cluster.own_addresses(), set())
+
+
 class Network:
     def __init__(self, test, **nodes):
         self.nodes = {}

@@ -1,6 +1,5 @@
 """Main process: configure and run Unbound, and schedule the periodic jobs."""
 
-import json
 import os
 import random
 import pwd
@@ -97,6 +96,7 @@ class Supervisor:
         self.peers = (cluster.Peers(config.tls_domain, config.cluster_secret,
                                     cluster.finder(config.cluster_peers))
                      if config.cluster_secret else None)
+        self.own_addresses = cluster.own_addresses() if self.peers else set()
         self.panel_hostnames = (dynamic.Hostnames(config.panel_allow_hosts,
                                                    f"{unboundconf.STATE_DIR}/panel_hostnames.json")
                                 if config.panel_allow_hosts else None)
@@ -519,13 +519,7 @@ class Supervisor:
                 # public address, which then answers its own request with the
                 # very values just pushed above: the same row as "local", so
                 # merge them under that address instead of showing it twice.
-                # Compared as JSON, not as Python objects: payload still has
-                # the tuples stats.snapshot() made, peer_payload only ever had
-                # the lists a JSON round-trip turns them into, even when it
-                # is this node answering itself.
-                same = (json.dumps(peer_payload, sort_keys=True) ==
-                       json.dumps(payload, sort_keys=True, default=list))
-                if same:
+                if address in self.own_addresses:
                     rows[f"{address} (local)"] = rows.pop("local", payload)
                     continue
                 rows[address] = peer_payload

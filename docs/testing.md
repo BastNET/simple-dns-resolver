@@ -39,7 +39,7 @@ are additions).
 | 26 | Dynamic DNS allowlist | A record moves from one client to another: access follows, no restart |
 | 27 | Recursion over IPv6 | An answer fetched from an authoritative server known only by IPv6 address |
 | 28 | DoT and DoH certificates | Two nodes against Pebble (Let's Encrypt's test server): one request, the other node copies it; port 80 silent to strangers; `ALLOW` and `MAX_QPS` apply to DoT/DoH; reuse from the volume; a new node copies; one node alone |
-| 29 | Panel | Basic auth required; `PANEL_ALLOW` denies silently, same as port 80; the password is never logged |
+| 29 | Panel | Basic auth required; `PANEL_ALLOW` denies silently, same as port 80; the password is never logged; a node's own address merges into "local", a peer's does not |
 | 00 | Unit tests in the image | The certificate tests, which need the image's cryptography package |
 
 The brief's "graceful reload" (22) is covered by test 10.

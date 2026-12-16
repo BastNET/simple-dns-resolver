@@ -184,10 +184,12 @@ node plus its load/memory/disk/network, and a combined row) and a Settings
 table that puts this node's non-secret settings next to each peer's -- its
 blocklist (sources, domain count, size) among them -- with a mismatch between
 nodes called out, plus a tail of this node's own log. If this node's own
-public address is one of the peers (usually true: it is what `TLS_DOMAIN`
-resolves to), its row is labelled "that address (local)" rather than listed
-twice. Off unless both `PANEL_USER` and `PANEL_PASSWORD` are set; `PANEL_ALLOW`
-is then required too, in the same form as `ALLOW`:
+public address is one of the peers (usually true with host networking, the
+default: it is what `TLS_DOMAIN` resolves to), its row is labelled "that
+address (local)" rather than listed twice; behind a NAT or in bridge mode
+this does not apply, and the two rows just stay separate. Off unless both
+`PANEL_USER` and `PANEL_PASSWORD` are set; `PANEL_ALLOW` is then required
+too, in the same form as `ALLOW`:
 
 ```sh
 PANEL_USER=admin

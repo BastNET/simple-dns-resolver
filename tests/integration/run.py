@@ -746,6 +746,17 @@ status, body = get(f"{user}:{password}")
 print("RIGHT", status, "Nodes" in body, "local" in body, "" if status == 200 else body)
 """
 
+# Like PANEL_CHECK, but prints the body itself, for a test that needs more
+# than NOAUTH/WRONG/RIGHT's three yes/no checks.
+PANEL_BODY = r"""
+import base64, http.client, ssl, sys
+context = ssl._create_unverified_context()
+auth = base64.b64encode(f"{sys.argv[2]}:{sys.argv[3]}".encode()).decode()
+connection = http.client.HTTPSConnection(sys.argv[1], 8443, timeout=5, context=context)
+connection.request("GET", "/", headers={"Authorization": "Basic " + auth})
+print(connection.getresponse().read().decode())
+"""
+
 
 # Put another certificate where the node's own is, as a renewal does.
 REPLACE_CERTIFICATE = r"""
@@ -890,6 +901,33 @@ def t29_panel():
         expect("NOAUTH None" in out, True, "denied by PANEL_ALLOW\n" + out)
         log = logs(nodes[0])
         assert password not in log and "PANEL_PASSWORD" not in log, "the password was logged"
+
+        # TLS_NAME resolves to just this node here, so it ends up asking
+        # itself for stats too; that must fold into one row, not two.
+        body = lab.run("a", "python3", "-", RES4, user, password, stdin=PANEL_BODY).stdout
+        expect(f"{RES4} (local)" in body, True, "own address merges into local\n" + body)
+        expect("<td>local</td>" in body, False, "a bare local row remains\n" + body)
+
+        # A real second node: now each one's own address must fold into
+        # "local", but the other one's must not.
+        lab.write("bench.zone", base + f"tls 5 A {RES4}\ntls 5 A {RES_B}\n")
+        docker("restart", "sdns-it-auth")
+        nodes = ("sdns-it-res", "sdns-it-res2")
+        tls_node(nodes[1], RES_B, source, PANEL_USER=user, PANEL_PASSWORD=password,
+                 PANEL_ALLOW=f"{A4}/32", STATS_INTERVAL="60s")
+        wait_log(nodes[1], "tls: DoT on port 853", timeout=300)
+        # Node 1 already logged one "stats 1m:" before the zone changed; wait
+        # for a second one, from after it can see both A records.
+        wait_log(nodes[0], "stats 1m:", count=2, timeout=120)
+        wait_log(nodes[1], "stats 1m:", timeout=90)
+        body0 = lab.run("a", "python3", "-", RES4, user, password, stdin=PANEL_BODY).stdout
+        body1 = lab.run("a", "python3", "-", RES_B, user, password, stdin=PANEL_BODY).stdout
+        expect(f"{RES4} (local)" in body0, True, "node 1's own address\n" + body0)
+        expect(RES_B in body0 and f"{RES_B} (local)" not in body0, True,
+              "node 2 stays a plain peer on node 1\n" + body0)
+        expect(f"{RES_B} (local)" in body1, True, "node 2's own address\n" + body1)
+        expect(RES4 in body1 and f"{RES4} (local)" not in body1, True,
+              "node 1 stays a plain peer on node 2\n" + body1)
     finally:
         remove(*nodes, "sdns-it-pebble")
         lab.write("bench.zone", base)

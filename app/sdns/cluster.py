@@ -11,10 +11,34 @@ import http.client
 import json
 import os
 import secrets
+import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import dynamic, log
+
+# Any address normally routable: connect() on a UDP socket picks the source
+# address the kernel would use to reach it, without sending anything -- the
+# standard trick to learn a host's own outbound address.
+_V4_PROBE, _V6_PROBE = ("1.1.1.1", 80), ("2606:4700:4700::1111", 80)
+
+
+def own_addresses():
+    """This host's own outbound addresses, as a peer resolving TLS_DOMAIN would see them.
+
+    Only meaningful with host networking (the default): behind a NAT or in
+    bridge mode, a peer's address is usually not one of these, and that is
+    fine -- it only means a node's own row never merges with its peer entry.
+    """
+    found = set()
+    for family, probe in ((socket.AF_INET, _V4_PROBE), (socket.AF_INET6, _V6_PROBE)):
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as sock:
+                sock.connect(probe)
+                found.add(sock.getsockname()[0])
+        except OSError:
+            pass
+    return found
 
 PATH = "/.well-known/sdns"
 LOCAL_PATH = "/local/"          # this node's own open and close, loopback only
