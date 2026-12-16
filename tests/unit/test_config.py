@@ -162,6 +162,21 @@ class ClusterPeers(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "CLUSTER_SECRET"):
             self.load("192.0.2.1", secret="")
 
+
+class Shareable(unittest.TestCase):
+    def test_explicit_peers_are_listed(self):
+        c = self.load("192.0.2.1,198.51.100.2")
+        self.assertEqual(config.shareable(c)["cluster_peers"],
+                         ["192.0.2.1", "198.51.100.2"])
+
+    def test_no_peers_means_dynamic(self):
+        c = self.load("")
+        self.assertEqual(config.shareable(c)["cluster_peers"], "dynamic (DNS)")
+
+    def load(self, peers, secret="c0ffee" * 8):
+        return config.load({"ALLOW": "", "CLUSTER_PEERS": peers, "CLUSTER_SECRET": secret})
+
+
 class Panel(unittest.TestCase):
     def test_off_by_default(self):
         c = load({})

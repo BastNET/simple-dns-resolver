@@ -182,9 +182,11 @@ A read-only page of this node's own stats and, with `CLUSTER_SECRET` also set,
 every reachable peer's: a Nodes table (the [statistics](#statistics) line per
 node plus its load/memory/disk/network, and a combined row) and a Settings
 table that puts this node's non-secret settings next to each peer's -- its
-blocklist (sources, domain count, size) among them -- with a mismatch between
-nodes called out, plus a tail of this node's own log. If this node's own
-public address is one of the peers (usually true with host networking, the
+blocklist (sources, domain count, size), configured `CLUSTER_PEERS` (or
+"dynamic (DNS)" if unset), and TLS certificate (domain, days left, whether
+it is the one currently served) among them -- with a mismatch between nodes
+called out, plus a tail of this node's own log. If this node's own public
+address is one of the peers (usually true with host networking, the
 default: it is what `TLS_DOMAIN` resolves to), its row is labelled "that
 address (local)" rather than listed twice; behind a NAT or in bridge mode
 this does not apply, and the two rows just stay separate. Off unless both
@@ -204,8 +206,9 @@ history (14 days) is kept in the state volume, so it survives a restart; a
 node or peer not written to in a while (3 of its own report intervals) drops
 off the page itself, rather than wait out the 14 days.  The log tail is not
 kept and starts empty each time.  No styling, no JavaScript: it reloads
-itself every 60s with a plain `<meta http-equiv="refresh">` tag.  Read only:
-it cannot change a setting or restart anything.
+itself every 60s with a plain `<meta http-equiv="refresh">` tag, and says so
+in plain text at the top of the page along with when it last loaded.  Read
+only: it cannot change a setting or restart anything.
 
 ## Networking
 

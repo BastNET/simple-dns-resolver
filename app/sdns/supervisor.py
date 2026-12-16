@@ -506,8 +506,14 @@ class Supervisor:
         log.info(stats.format_line(f"stats {values['seconds'] / 60:.0f}m: ", values))
         system, self.sys_previous = sysinfo.report(self.sys_previous)
         log.info(sysinfo.format_line(system))
+        cert_info = None
+        if self.certificate:
+            cert_info = {"domain": self.certificate.domain,
+                        "days_left": certificate.days_left(self.certificate),
+                        "serving": bool(self.serving)}
         payload = {"stats": values, "settings": config.shareable(self.config),
-                   "blocklist": blocklist.summary(BLOCKLIST_DIR), "system": system}
+                   "blocklist": blocklist.summary(BLOCKLIST_DIR), "system": system,
+                   "certificate": cert_info}
         # Peers' numbers go to the panel only, not to this node's own log: a
         # 3-node docker-compose logs quickly turns into mostly other nodes'
         # noise otherwise.  pull_stats() still runs so the panel has them.

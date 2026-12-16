@@ -130,9 +130,9 @@ def _nodes_table(rows):
     return "".join(body)
 
 
-# These are always different between nodes (a timestamp, essentially), so
-# flagging them as a mismatch to fix would be noise, not a finding.
-NOISY_SETTINGS = {"blocklist_built"}
+# Always different between nodes (a timestamp or a countdown, essentially),
+# so flagging them as a mismatch to fix would be noise, not a finding.
+NOISY_SETTINGS = {"blocklist_built", "certificate_days_left"}
 
 
 def _format_setting(value):
@@ -142,7 +142,7 @@ def _format_setting(value):
 
 
 def _effective_settings(payload):
-    """This node's settings plus its blocklist, as one flat dict for the table."""
+    """This node's settings plus its blocklist and certificate, as one flat dict."""
     settings = dict(payload.get("settings", {}))
     info = payload.get("blocklist") or {}
     updated = info.get("updated")
@@ -150,6 +150,11 @@ def _effective_settings(payload):
     settings["blocklist_weight"] = info.get("weight")
     settings["blocklist_sources"] = len(info["urls"]) if "urls" in info else None
     settings["blocklist_built"] = f"{int(time.time() - updated)}s ago" if updated else None
+    cert = payload.get("certificate") or {}
+    settings["certificate_domain"] = cert.get("domain")
+    days = cert.get("days_left")
+    settings["certificate_days_left"] = f"{days:.1f}" if days is not None else None
+    settings["certificate_serving"] = cert.get("serving") if "serving" in cert else None
     return settings
 
 
@@ -174,7 +179,10 @@ def _settings_table(rows):
 
 def render(db_path, log_lines, domain):
     rows = latest(db_path)
-    body = [f"<h1>{html.escape(domain)}</h1>", "<h2>Nodes</h2>", _nodes_table(rows)]
+    body = [f"<h1>{html.escape(domain)}</h1>",
+           f"<p>Refreshes every {REFRESH_SECONDS}s; last loaded "
+           f"{time.strftime('%H:%M:%S', time.gmtime())} UTC.</p>",
+           "<h2>Nodes</h2>", _nodes_table(rows)]
     if rows:
         body.append("<h2>Settings</h2>")
         body.append(_settings_table(rows))

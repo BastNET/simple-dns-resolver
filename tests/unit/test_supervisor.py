@@ -60,6 +60,7 @@ class ReportStats(unittest.TestCase):
         node.unbound = mock.Mock(pid=1)
         node.sizing = mock.Mock(msg_mib=1, rrset_mib=1)
         node.sys_previous = None
+        node.certificate = None
         node.peers = mock.Mock()
         node.own_addresses = set(own_addresses)
         node.peers.pull_stats.return_value = peer_replies

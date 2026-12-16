@@ -157,6 +157,28 @@ class Render(unittest.TestCase):
             body = panel.render(path, [], "x").decode()
         self.assertIn("<td>-</td>", body)
 
+    def test_shows_each_nodes_certificate_in_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"certificate": {"domain": "n1.example.com",
+                                                      "days_left": 62.391, "serving": True}}})
+            body = panel.render(path, [], "x").decode()
+        self.assertIn("n1.example.com", body)
+        self.assertIn("62.4", body)
+        self.assertIn("certificate_serving", body)
+
+    def test_a_different_certificate_countdown_is_not_flagged_as_a_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"certificate": {"days_left": 10}},
+                               "b": {"certificate": {"days_left": 70}}})
+            body = panel.render(path, [], "x").decode()
+        self.assertNotIn("certificate_days_left (differs)", body)
+
+    def test_the_refresh_interval_is_shown_as_plain_text(self):
+        body = panel.render("/does/not/exist", [], "x").decode()
+        self.assertIn(f"Refreshes every {panel.REFRESH_SECONDS}s", body)
+
 
 if __name__ == "__main__":
     unittest.main()

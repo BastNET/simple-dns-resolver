@@ -931,6 +931,9 @@ def t29_panel():
         expect(f"{RES_B} (local)" in body1, True, "node 2's own address\n" + body1)
         expect(RES4 in body1 and f"{RES4} (local)" not in body1, True,
               "node 1 stays a plain peer on node 2\n" + body1)
+        expect("cluster_peers" in body0 and RES4 in body0 and RES_B in body0, True,
+              "configured cluster_peers shown\n" + body0)
+        expect("certificate_days_left" in body0, True, "certificate info shown\n" + body0)
     finally:
         remove(*nodes, "sdns-it-pebble")
         lab.write("bench.zone", base)
