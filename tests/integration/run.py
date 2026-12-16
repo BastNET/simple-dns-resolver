@@ -719,6 +719,34 @@ def served(address, port=853):
                    stdin=CERT_OF).stdout.strip()
 
 
+PANEL_CHECK = r"""
+import base64, http.client, ssl, sys
+context = ssl._create_unverified_context()
+
+
+def get(auth=None):
+    headers = {}
+    if auth:
+        headers["Authorization"] = "Basic " + base64.b64encode(auth.encode()).decode()
+    connection = http.client.HTTPSConnection(sys.argv[1], 8443, timeout=5, context=context)
+    try:
+        connection.request("GET", "/", headers=headers)
+        response = connection.getresponse()
+        return response.status, response.read().decode()
+    except Exception as exc:  # a closed connection, of whatever flavour
+        return None, repr(exc)
+    finally:
+        connection.close()
+
+
+user, password = sys.argv[2], sys.argv[3]
+print("NOAUTH", get()[0])
+print("WRONG", get(f"{user}:wrong")[0])
+status, body = get(f"{user}:{password}")
+print("RIGHT", status, "Nodes" in body, "local" in body, "" if status == 200 else body)
+"""
+
+
 # Put another certificate where the node's own is, as a renewal does.
 REPLACE_CERTIFICATE = r"""
 import datetime, glob, sys
@@ -835,6 +863,35 @@ def t28_certificates_are_issued_shared_and_guarded():
     finally:
         remove(*nodes, "sdns-it-pebble")
         docker("volume", "rm", "-f", volume)
+        lab.write("bench.zone", base)
+
+
+@test
+def t29_panel():
+    zone_file = os.path.join(lab.dir, "bench.zone")
+    with open(zone_file) as handle:
+        base = handle.read()
+    lab.write("bench.zone", base + f"tls 5 A {RES4}\n")
+    docker("restart", "sdns-it-auth")
+    nodes = ("sdns-it-res",)
+    user, password = "admin", "a very long panel password"
+    try:
+        source = certificate_authority()
+        tls_node(nodes[0], RES4, source, PANEL_USER=user, PANEL_PASSWORD=password,
+                 PANEL_ALLOW=f"{A4}/32", STATS_INTERVAL="60s")
+        wait_log(nodes[0], "tls: DoT on port 853", timeout=300)
+        wait_log(nodes[0], "stats 1m:", timeout=90)
+        out = lab.run("a", "python3", "-", RES4, user, password, stdin=PANEL_CHECK).stdout
+        expect("NOAUTH 401" in out, True, "no credentials\n" + out)
+        expect("WRONG 401" in out, True, "wrong password\n" + out)
+        expect("RIGHT 200 True True" in out, True, "allowed and authorized\n" + out)
+        # PANEL_ALLOW denies "b"; not even an error, same as a stranger on port 80.
+        out = lab.run("b", "python3", "-", RES4, user, password, stdin=PANEL_CHECK).stdout
+        expect("NOAUTH None" in out, True, "denied by PANEL_ALLOW\n" + out)
+        log = logs(nodes[0])
+        assert password not in log and "PANEL_PASSWORD" not in log, "the password was logged"
+    finally:
+        remove(*nodes, "sdns-it-pebble")
         lab.write("bench.zone", base)
 
 

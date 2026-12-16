@@ -75,7 +75,7 @@ class ExampleFile(unittest.TestCase):
             # As docker compose reads it: the comment dropped, "" meaning empty.
             env = {name: value.strip('"') for name, value in re.findall(
                 r'^([A-Z0-9_]+)=(""|[^\s#"]+)(?:\s+#.*)?$', handle.read(), re.M)}
-        self.assertEqual(len(env), 13, "a setting line compose would misread")
+        self.assertEqual(len(env), 16, "a setting line compose would misread")
         self.assertIn("ALLOW", env)
         self.assertEqual(config.load(env), load({"ALLOW": ""}))
 
@@ -161,6 +161,38 @@ class ClusterPeers(unittest.TestCase):
                 self.load(peers)
         with self.assertRaisesRegex(config.ConfigError, "CLUSTER_SECRET"):
             self.load("192.0.2.1", secret="")
+
+class Panel(unittest.TestCase):
+    def test_off_by_default(self):
+        c = load({})
+        self.assertEqual((c.panel_user, c.panel_password), ("", ""))
+
+    def test_both_or_neither(self):
+        for env in ({"PANEL_USER": "a"}, {"PANEL_PASSWORD": "b"}):
+            with self.subTest(env), self.assertRaisesRegex(
+                    config.ConfigError, "PANEL_USER and PANEL_PASSWORD"):
+                load(env)
+
+    def test_needs_tls_domain(self):
+        with self.assertRaisesRegex(config.ConfigError, "PANEL_USER needs TLS_DOMAIN"):
+            load({"PANEL_USER": "a", "PANEL_PASSWORD": "b" * 8})
+
+    def test_needs_panel_allow(self):
+        with self.assertRaisesRegex(config.ConfigError, "PANEL_ALLOW is not set"):
+            load({"PANEL_USER": "a", "PANEL_PASSWORD": "b" * 8,
+                 "TLS_DOMAIN": "resolve.example.com"})
+
+    def test_values(self):
+        c = load({"PANEL_USER": "a", "PANEL_PASSWORD": "b" * 8,
+                  "TLS_DOMAIN": "resolve.example.com", "PANEL_ALLOW": "198.51.100.0/24"})
+        self.assertEqual((c.panel_user, c.panel_password), ("a", "b" * 8))
+        self.assertEqual(c.panel_allow_v4, ("198.51.100.0/24",))
+
+    def test_empty_panel_allow_warns(self):
+        c = load({"PANEL_USER": "a", "PANEL_PASSWORD": "b" * 8,
+                 "TLS_DOMAIN": "resolve.example.com", "PANEL_ALLOW": ""})
+        self.assertIn("PANEL_ALLOW is empty", c.warnings[0])
+
 
 if __name__ == "__main__":
     unittest.main()

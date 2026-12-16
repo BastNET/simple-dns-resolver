@@ -18,6 +18,24 @@ class Format(unittest.TestCase):
             self.assertRegex(line, STAMP)
         return [line.split(" ", 1)[1] for line in lines]
 
+    def test_sink_gets_every_line(self):
+        captured = []
+        with mock.patch.object(log, "sink", captured.append), \
+                mock.patch.object(log.sys, "stderr", io.StringIO()):
+            log.info("one\ntwo")
+        self.assertEqual(len(captured), 2)
+        self.assertIn("one", captured[0])
+        self.assertIn("two", captured[1])
+
+    def test_a_broken_sink_does_not_stop_logging(self):
+        def broken(line):
+            raise ValueError("boom")
+
+        with mock.patch.object(log, "sink", broken), \
+                mock.patch.object(log.sys, "stderr", io.StringIO()) as out:
+            log.info("still logged")
+        self.assertIn("still logged", out.getvalue())
+
     def test_unbound_lines_are_rewritten(self):
         stream = io.BytesIO(
             b"Dec 14 15:02:16 unbound[11:0] notice: init module 0: respip\n"

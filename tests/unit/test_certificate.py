@@ -92,7 +92,11 @@ class Network:
     def peers(self, me, secret=SECRET):
         def send(address, host, path, body=b""):
             if path.startswith(cluster.LOCAL_PATH):
-                self.nodes[me].gate.set_open("local", path.endswith("open"))
+                action = path[len(cluster.LOCAL_PATH):]
+                if action in ("open", "close"):
+                    self.nodes[me].gate.set_open("local", action == "open")
+                elif action == "stats":
+                    self.nodes[me].gate.set_local_stats(body)
                 return b"ok"
             return self.nodes[address].gate.message(body)
 
@@ -235,6 +239,24 @@ class Messages(unittest.TestCase):
         self.assertEqual(len(peers.fetch()), 1)
         peers.send = lambda *a: captured[0]
         self.assertEqual(peers.fetch(), [])
+
+    def test_stats_is_relayed_only_once_pushed(self):
+        self.assertNotIn("stats", self.box.open(
+            self.node.gate.message(self.request(op="stats")), cluster.REPLY))
+        self.node.gate.set_local_stats(b'{"q": 9}')
+        reply = self.box.open(self.node.gate.message(self.request(op="stats")), cluster.REPLY)
+        self.assertEqual(reply["stats"], {"q": 9})
+        self.node.gate.set_local_stats(b"not json")  # ignored, the old value stays
+        self.assertEqual(self.box.open(
+            self.node.gate.message(self.request(op="stats")), cluster.REPLY)["stats"], {"q": 9})
+
+    def test_push_and_pull_stats_between_nodes(self):
+        network = Network(self, a={"pair": make(80)}, b={"pair": make(80)})
+        a, b = network.peers("a"), network.peers("b")
+        self.assertEqual(a.pull_stats(), [])  # neither has pushed yet
+        a.push_stats({"q": 1})
+        b.push_stats({"q": 2})
+        self.assertEqual(sorted(a.pull_stats()), [("a", {"q": 1}), ("b", {"q": 2})])
 
     def test_open_runs_out_by_itself(self):
         now = [1000.0]

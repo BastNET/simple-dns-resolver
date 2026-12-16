@@ -22,8 +22,8 @@ ENV PYTHONPATH=/usr/local/lib/sdns \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-# 80, 443 and 853 are used only with TLS_DOMAIN set.
-EXPOSE 53/udp 53/tcp 80/tcp 443/tcp 853/tcp
+# 80, 443 and 853 are used only with TLS_DOMAIN set, 8443 only with PANEL_USER too.
+EXPOSE 53/udp 53/tcp 80/tcp 443/tcp 853/tcp 8443/tcp
 VOLUME /var/lib/sdns
 
 HEALTHCHECK --interval=30s --timeout=6s --start-period=60s --retries=3 \

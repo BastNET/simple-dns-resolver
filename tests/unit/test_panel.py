@@ -1,0 +1,96 @@
+import base64
+import tempfile
+import unittest
+
+import context  # noqa: F401
+from sdns import panel
+
+
+def basic(user, password):
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+class Auth(unittest.TestCase):
+    def test_matching_credentials(self):
+        self.assertTrue(panel.check_auth(basic("admin", "hunter2"), "admin", "hunter2"))
+
+    def test_wrong_password_or_user(self):
+        self.assertFalse(panel.check_auth(basic("admin", "wrong"), "admin", "hunter2"))
+        self.assertFalse(panel.check_auth(basic("eve", "hunter2"), "admin", "hunter2"))
+
+    def test_missing_or_malformed_header(self):
+        for header in (None, "", "Bearer x", "Basic not-base64!!", "Basic " + base64.b64encode(
+                b"nocolon").decode()):
+            with self.subTest(header):
+                self.assertFalse(panel.check_auth(header, "admin", "hunter2"))
+
+
+class Allow(unittest.TestCase):
+    def test_v4_range(self):
+        self.assertTrue(panel.allowed("198.51.100.5", ("198.51.100.0/24",), (), None))
+        self.assertFalse(panel.allowed("198.51.101.5", ("198.51.100.0/24",), (), None))
+
+    def test_v6_range(self):
+        self.assertTrue(panel.allowed("2001:db8::1", (), ("2001:db8::/32",), None))
+
+    def test_open_wide(self):
+        self.assertTrue(panel.allowed("203.0.113.9", ("0.0.0.0/0",), ("::/0",), None))
+
+    def test_hostname_addresses(self):
+        class Hostnames:
+            def networks(self):
+                return ("203.0.113.0/32",)
+
+        self.assertTrue(panel.allowed("203.0.113.0", (), (), Hostnames()))
+        self.assertFalse(panel.allowed("203.0.113.1", (), (), Hostnames()))
+
+    def test_malformed_address(self):
+        self.assertFalse(panel.allowed("not-an-address", ("0.0.0.0/0",), (), None))
+
+
+class Store(unittest.TestCase):
+    def test_empty_until_recorded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(panel.latest(f"{directory}/panel.db"), {})
+
+    def test_latest_is_the_newest_row_per_node(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"q": 1}, "b": {"q": 2}}, when=100)
+            panel.record(path, {"a": {"q": 3}}, when=200)
+            rows = panel.latest(path)
+            self.assertEqual(rows["a"], (200, {"q": 3}))
+            self.assertEqual(rows["b"], (100, {"q": 2}))
+
+    def test_old_rows_are_pruned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"q": 1}}, when=0)
+            panel.record(path, {"a": {"q": 2}}, when=panel.KEEP_DAYS * 86400 + 10)
+            self.assertEqual(panel.latest(path)["a"], (panel.KEEP_DAYS * 86400 + 10, {"q": 2}))
+
+
+class Render(unittest.TestCase):
+    def test_runs_without_data_or_log_lines(self):
+        with tempfile.TemporaryDirectory() as directory:
+            body = panel.render(f"{directory}/panel.db", [], "resolve.example.com")
+        self.assertIn(b"resolve.example.com", body)
+        self.assertIn(b"<html>", body)
+
+    def test_includes_each_node_and_a_combined_row(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"local": {"queries": 3}, "203.0.113.9": {"queries": 5}})
+            body = panel.render(path, ["a log line\n"], "resolve.example.com").decode()
+        self.assertIn("local", body)
+        self.assertIn("203.0.113.9", body)
+        self.assertIn("all 2 nodes", body)
+        self.assertIn("a log line", body)
+
+    def test_no_client_data_leaks_through_escaping(self):
+        body = panel.render("/does/not/exist", ["<script>alert(1)</script>\n"], "x").decode()
+        self.assertNotIn("<script>", body)
+
+
+if __name__ == "__main__":
+    unittest.main()

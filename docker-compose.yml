@@ -2,8 +2,9 @@
 # ALLOW setting and the per-client rate limit depend on, on both IPv4 and IPv6.
 # Port 53 on the host must be free.  Set ALLOW (who may query) in .env first;
 # the container does not start without it.  With TLS_DOMAIN set, ports 80, 443
-# and 853 are used too.  The image is the published one; to build it from this
-# folder instead, replace "image" and "pull_policy" with "build: .".
+# and 853 are used too, and with PANEL_USER also set, port 8443.  The image is
+# the published one; to build it from this folder instead, replace "image" and
+# "pull_policy" with "build: .".
 services:
   resolver:
     image: bastnet/sdns-res:latest

@@ -12,6 +12,7 @@ Run as its own process: it binds the port as root, then becomes "unbound".
 
 import http.client
 import ipaddress
+import json
 import os
 import pwd
 import re
@@ -62,6 +63,7 @@ class Gate:
         self.addresses, self.ask, self.clock = addresses, ask, clock
         self.opened = {}        # who asked -> until when
         self.next_mismatch = 0  # not before this: anyone can send rubbish
+        self.local_stats = None  # this node's own latest stats.snapshot(), or None
 
     def is_open(self):
         now = self.clock()
@@ -78,6 +80,15 @@ class Gate:
         if now != was:
             log.info("tls: port 80 answers certificate checks" if now
                      else "tls: port 80 closed again")
+
+    def set_local_stats(self, data):
+        """What the local supervisor just logged, to answer a peer's "stats" with."""
+        try:
+            parsed = json.loads(data)
+        except (ValueError, UnicodeError):
+            return
+        if isinstance(parsed, dict):
+            self.local_stats = parsed
 
     def token(self, path, passed_on):
         """The body for a certificate check, or None."""
@@ -121,6 +132,9 @@ class Gate:
             self.set_open(request["id"], True)
         elif request["op"] == "close":
             self.set_open(request["id"], False)
+        elif request["op"] == "stats":
+            if self.local_stats is not None:
+                reply["stats"] = self.local_stats
         elif request["op"] == "get":
             self.is_open()
             reply["busy"] = "local" in self.opened  # this node's own job is running
@@ -184,11 +198,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         gate = self.server.gate
+        length = self.headers.get("Content-Length", "")
         if self.path.startswith(cluster.LOCAL_PATH) and is_loopback(self.client_address[0]):
-            gate.set_open("local", self.path == cluster.LOCAL_PATH + "open")
+            action = self.path[len(cluster.LOCAL_PATH):]
+            if action in ("open", "close"):
+                gate.set_open("local", action == "open")
+            elif action == "stats" and length.isdigit() and int(length) <= 4096:
+                gate.set_local_stats(self.rfile.read(int(length)))
             self.reply(b"ok")
             return
-        length = self.headers.get("Content-Length", "")
         if self.path != cluster.PATH or not length.isdigit() or int(length) > 4096:
             self.reply(None)
             return

@@ -27,11 +27,20 @@ class Counter:
     total = 0
 
 
+sink = None  # set by the panel, to also keep each line for its own page
+
+
 def _emit(level, msg, tag="sdns"):
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     for line in str(msg).splitlines() or [""]:
+        text = f"{stamp} {f'[{tag}]':<9} {level:<5} {line}\n"
         # One write, so that lines from two threads do not run together.
-        sys.stderr.write(f"{stamp} {f'[{tag}]':<9} {level:<5} {line}\n")
+        sys.stderr.write(text)
+        if sink:
+            try:
+                sink(text)
+            except Exception:
+                pass
     sys.stderr.flush()
 
 

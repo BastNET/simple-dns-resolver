@@ -35,6 +35,11 @@ class Config:
     cluster_peers: tuple = () # their addresses; empty: what tls_domain resolves to
     warnings: tuple = ()
     allow_hosts: tuple = ()  # ((name, IPv6 prefix length), ...)
+    panel_user: str = ""      # empty: the panel is off
+    panel_password: str = ""
+    panel_allow_v4: tuple = ()
+    panel_allow_v6: tuple = ()
+    panel_allow_hosts: tuple = ()
 
 
 def parse_allow(value):
@@ -191,6 +196,26 @@ def load(env):
     cluster_peers = parse_peers(env.get("CLUSTER_PEERS", ""))
     if cluster_peers and not cluster_secret:
         raise ConfigError("CLUSTER_PEERS needs CLUSTER_SECRET, the same on every node")
+    tls_domain = parse_domain(env.get("TLS_DOMAIN", ""))
+
+    # The panel is off unless both of a pair are set, so that a username typed
+    # without a password (or the reverse) is never silently ignored.
+    panel_user = get("PANEL_USER", "")
+    panel_password = env.get("PANEL_PASSWORD", "").strip()
+    if bool(panel_user) != bool(panel_password):
+        raise ConfigError("PANEL_USER and PANEL_PASSWORD must be set together, "
+                          "to turn the read-only panel on")
+    panel_allow_v4, panel_allow_v6, panel_allow_hosts = (), (), ()
+    if panel_user:
+        if not tls_domain:
+            raise ConfigError("PANEL_USER needs TLS_DOMAIN: the panel is served over HTTPS, "
+                              "on the shared certificate")
+        if "PANEL_ALLOW" not in env:
+            raise ConfigError("PANEL_ALLOW is not set.  List who may open the panel, or use "
+                              "PANEL_ALLOW=0.0.0.0/0,::/0 to allow everyone")
+        panel_allow_v4, panel_allow_v6, panel_allow_hosts = parse_allow(env["PANEL_ALLOW"])
+        if not (panel_allow_v4 or panel_allow_v6 or panel_allow_hosts):
+            warnings.append("PANEL_ALLOW is empty: the panel is unreachable")
     return Config(
         allow_v4=allow_v4,
         allow_v6=allow_v6,
@@ -202,10 +227,15 @@ def load(env):
         workers=None if workers == "auto" else parse_int("WORKERS", workers, 1, 64),
         log_level=parse_int("LOG_LEVEL", get("LOG_LEVEL", "0"), 0, 5),
         update_day=parse_int("AUTO_UPDATE_DAY", day, 1, 28) if day else None,
-        tls_domain=parse_domain(env.get("TLS_DOMAIN", "")),
+        tls_domain=tls_domain,
         acme_server=parse_acme_server(env.get("ACME_SERVER", "")),
         cluster_secret=cluster_secret,
         cluster_peers=cluster_peers,
         warnings=tuple(warnings),
         allow_hosts=hosts,
+        panel_user=panel_user,
+        panel_password=panel_password,
+        panel_allow_v4=panel_allow_v4,
+        panel_allow_v6=panel_allow_v6,
+        panel_allow_hosts=panel_allow_hosts,
     )

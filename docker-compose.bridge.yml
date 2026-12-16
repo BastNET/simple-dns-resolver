@@ -17,6 +17,8 @@ services:
       - "80:80/tcp"
       - "443:443/tcp"
       - "853:853/tcp"
+      # Only needed with PANEL_USER set.
+      - "8443:8443/tcp"
     networks: [dns]
 
 networks:

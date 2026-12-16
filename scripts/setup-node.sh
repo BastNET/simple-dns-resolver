@@ -154,7 +154,7 @@ fi
 # Firewall, IPv4 only
 sed -i 's/^IPV6=.*/IPV6=no/' /etc/default/ufw
 ufw limit 22/tcp
-for port in 53/udp 53/tcp 80/tcp 443/tcp 853/tcp; do ufw allow "$port"; done
+for port in 53/udp 53/tcp 80/tcp 443/tcp 853/tcp 8443/tcp; do ufw allow "$port"; done
 ufw --force enable
 
 # CrowdSec

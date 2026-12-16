@@ -124,3 +124,12 @@ class Peers:
     def close(self):
         self._ask("close")
         self.send("127.0.0.1", self.domain, LOCAL_PATH + "close")
+
+    def push_stats(self, values):
+        """Hand this node's latest numbers to its own port 80, to answer peers with."""
+        self.send("127.0.0.1", self.domain, LOCAL_PATH + "stats", json.dumps(values).encode())
+
+    def pull_stats(self):
+        """[(address, values)] of every peer that has some to give."""
+        return [(address, reply["stats"]) for address, reply in self._ask("stats")
+                if isinstance(reply.get("stats"), dict)]

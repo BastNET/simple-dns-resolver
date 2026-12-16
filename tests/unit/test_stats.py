@@ -49,6 +49,28 @@ class Summary(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(busy.index(name), quiet.index(name))
 
+    def test_snapshot_is_json_safe(self):
+        import json
+        json.dumps(stats.snapshot(OUTPUT, 153, 16))  # raises if not plain types
+
+    def test_format_line_matches_summary(self):
+        values = stats.snapshot(OUTPUT, 153, 16)
+        self.assertEqual(stats.format_line(f"stats {values['seconds'] / 60:.0f}m: ", values),
+                         stats.summary(OUTPUT, 153, 16))
+
+    def test_combine_adds_counts(self):
+        a = stats.snapshot(OUTPUT, 153)
+        b = stats.snapshot(OUTPUT.replace("=1500", "=500"), None)
+        combined = stats.combine([a, b])
+        self.assertEqual(combined["queries"], 2000)
+        self.assertEqual(combined["blocked"], 360)
+        self.assertNotIn("mem_mib", combined)  # per-node, not summed
+
+    def test_combine_of_nothing(self):
+        self.assertEqual(stats.combine([]), {"seconds": 0, "queries": 0, "blocked": 0,
+                                             "nx": 0, "fail": 0, "limited": 0,
+                                             "hits": 0, "misses": 0})
+
     def test_setting(self):
         def interval(value):
             return config.load({"ALLOW": "", "STATS_INTERVAL": value}).stats_interval

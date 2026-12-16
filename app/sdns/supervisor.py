@@ -12,8 +12,8 @@ import sys
 import threading
 import time
 
-from . import (blocklist, certificate, dynamic, health, log, merge, pkgupdate, resources,
-               stats, unboundconf)
+from . import (blocklist, certificate, cluster, dynamic, health, log, merge, panel, pkgupdate,
+               resources, stats, unboundconf)
 from .config import ConfigError, load, redact
 
 BLOCKLIST_DIR = f"{unboundconf.STATE_DIR}/blocklist"
@@ -91,6 +91,13 @@ class Supervisor:
         self.responder = None
         self.certificate_failures = 0
         self.next_certificate = now + 5
+        self.peers = (cluster.Peers(config.tls_domain, config.cluster_secret,
+                                    cluster.finder(config.cluster_peers))
+                     if config.cluster_secret else None)
+        self.panel_hostnames = (dynamic.Hostnames(config.panel_allow_hosts,
+                                                   f"{unboundconf.STATE_DIR}/panel_hostnames.json")
+                                if config.panel_allow_hosts else None)
+        self.panel = None
 
     # -- setup ---------------------------------------------------------
 
@@ -200,6 +207,8 @@ class Supervisor:
                                                f"{unboundconf.STATE_DIR}/hostnames.json")
             for name, prefix in config.allow_hosts:
                 log.info(f"acl: allow the addresses of {name} (IPv6 as /{prefix})")
+        for name, prefix in config.panel_allow_hosts:
+            log.info(f"panel: allow the addresses of {name} (IPv6 as /{prefix})")
         self.write_config()
 
     def write_config(self):
@@ -289,6 +298,8 @@ class Supervisor:
     def refresh_hostnames(self):
         """Apply changed addresses of the allowlisted names without a restart."""
         self.next_resolve = time.monotonic() + RESOLVE_EVERY
+        if not self.hostnames:
+            return
         self.hostnames.refresh(log)
         networks = self.hostnames.networks()
         if networks == self.applied_networks:
@@ -480,14 +491,26 @@ class Supervisor:
 
     def report_stats(self):
         ok, output = self.control("stats")  # also resets the counters
-        if ok:
-            total = self.zone_blocks.total
-            log.info(stats.summary(output, stats.read_rss_mib(self.unbound.pid),
-                                   self.sizing.msg_mib + self.sizing.rrset_mib,
-                                   total - self.zone_blocks_reported))
-            self.zone_blocks_reported = total
-        else:
+        if not ok:
             log.warn(f"stats: unavailable: {output}")
+            self.next_stats = time.monotonic() + self.config.stats_interval
+            return
+        total = self.zone_blocks.total
+        values = stats.snapshot(output, stats.read_rss_mib(self.unbound.pid),
+                                self.sizing.msg_mib + self.sizing.rrset_mib,
+                                total - self.zone_blocks_reported)
+        self.zone_blocks_reported = total
+        log.info(stats.format_line(f"stats {values['seconds'] / 60:.0f}m: ", values))
+        rows = {"local": values}
+        if self.peers:
+            self.peers.push_stats(values)
+            for address, peer_values in self.peers.pull_stats():
+                rows[address] = peer_values
+                log.info(stats.format_line(f"stats [{address}]: ", peer_values))
+            if len(rows) > 1:
+                log.info(stats.format_line("stats [all]: ", stats.combine(rows.values())))
+        if self.panel:
+            panel.record(self.panel.db_path, rows)
         self.next_stats = time.monotonic() + self.config.stats_interval
 
     # -- main loop -----------------------------------------------------
@@ -528,6 +551,9 @@ class Supervisor:
             # A moment of chance, so nodes started together do not all ask at once.
             if self.config.cluster_secret and not self.serving:
                 self.next_certificate = time.monotonic() + 5 + random.randrange(60)
+        if self.config.panel_user:
+            self.panel = panel.start(self.config, self.certificate,
+                                     f"{unboundconf.STATE_DIR}/panel.db", self.panel_hostnames)
         self.start_unbound()
         if self.wait_until_ready():
             log.info("ready: listening on port 53, UDP and TCP")
@@ -543,8 +569,10 @@ class Supervisor:
             self.run_jobs()
             if self.responder and self.responder.poll() is not None:
                 self.start_responder()
-            if self.hostnames and time.monotonic() >= self.next_resolve:
+            if (self.hostnames or self.panel_hostnames) and time.monotonic() >= self.next_resolve:
                 self.refresh_hostnames()
+                if self.panel_hostnames:
+                    self.panel_hostnames.refresh(log)
             if time.monotonic() >= self.next_health:
                 self.report_health()
             if self.next_stats and time.monotonic() >= self.next_stats:

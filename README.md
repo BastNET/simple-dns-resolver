@@ -40,8 +40,8 @@ curl -fsSLO https://raw.githubusercontent.com/BastNET/simple-dns-resolver/main/s
 It installs Docker and starts the published image from `/root/sdns` with the two
 HaGeZi threat list you chose, and sets up:
 
-* **Firewall** (`ufw`, IPv4 only): 53, 80, 443 and 853 open, SSH on 22 rate
-  limited; also CrowdSec.
+* **Firewall** (`ufw`, IPv4 only): 53, 80, 443, 853 and 8443 open, SSH on 22
+  rate limited; also CrowdSec.
 * **Updates**: Debian's automatic upgrades, and a new image is pulled daily
   between 04:00 and 05:00 UTC.
 * **Reboots**: only when an update needs one, on a day picked for the host
@@ -71,6 +71,8 @@ works.  A provider's own firewall has to allow the same ports.
 | `CLUSTER_SECRET` | empty | Shared by the nodes of `TLS_DOMAIN`; at least 32 characters |
 | `CLUSTER_PEERS` | the addresses of `TLS_DOMAIN` | All nodes' IP addresses, for a name that [answers by location](#answers-by-location-geodns) |
 | `ACME_SERVER` | Let's Encrypt | `staging`, or the directory URL of another ACME authority |
+| `PANEL_USER`, `PANEL_PASSWORD` | empty (off) | Turn on the [read-only panel](#panel), needs `TLS_DOMAIN` |
+| `PANEL_ALLOW` | **required if `PANEL_USER` is set** | Who may open the panel, same form as `ALLOW` |
 
 Fixed on purpose: DNSSEC validation, cache prefetch, TCP, and a 1232 byte UDP
 response limit.
@@ -173,6 +175,27 @@ other.  A node with a different `CLUSTER_SECRET` is warned about.
   requested.  Let's Encrypt allows 5 identical ones a week.
 * Give at least one node a volume where you can.
 * Try a new setup with `ACME_SERVER=staging` first.
+
+## Panel
+
+A read-only page of this node's own stats and, with `CLUSTER_SECRET` also set,
+every reachable peer's: the same numbers as the [statistics](#statistics) line,
+plus a tail of this node's own log.  Off unless both `PANEL_USER` and
+`PANEL_PASSWORD` are set; `PANEL_ALLOW` is then required too, in the same form
+as `ALLOW`:
+
+```sh
+PANEL_USER=admin
+PANEL_PASSWORD=<a long, random one; it is sent as HTTP basic auth, so use HTTPS only>
+PANEL_ALLOW=203.0.113.9/32          # who may open the panel; 0.0.0.0/0,::/0 for everyone
+```
+
+It is served on `https://TLS_DOMAIN:8443/`, on the same certificate as DoT and
+DoH, so it needs `TLS_DOMAIN` set.  Port 8443 is open automatically with host
+networking; with [bridge networking](#bridge-networking) publish it too.  Stats
+history (14 days) is kept in the state volume, so it survives a restart; the
+log tail is not and starts empty each time.  No styling, no JavaScript, read
+only: it cannot change a setting or restart anything.
 
 ## Networking
 
@@ -402,6 +425,19 @@ stats 5m: q=1500  qps=5.0   blocked=180(12%)   hit=80%  nx=45    fail=2    limit
 
 Totals only: no client addresses or query names.  The resolver's own health
 checks are included, a handful per interval.
+
+With `CLUSTER_SECRET` set, each node also asks every peer for its own latest
+line (the same message channel as the certificate, so nothing new to open) and
+logs one line per reachable peer, by address, plus one `[all]` line adding the
+counts together:
+
+```
+stats [198.51.100.20]: q=317 ...
+stats [all]: q=1817 ...
+```
+
+A peer that does not answer is simply left out of that round.  See [Panel](#panel)
+for the same numbers on a page instead of in the log.
 
 ## Health
 
