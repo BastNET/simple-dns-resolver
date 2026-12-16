@@ -909,16 +909,19 @@ def t29_panel():
         expect("<td>local</td>" in body, False, "a bare local row remains\n" + body)
 
         # A real second node: now each one's own address must fold into
-        # "local", but the other one's must not.
-        lab.write("bench.zone", base + f"tls 5 A {RES4}\ntls 5 A {RES_B}\n")
-        docker("restart", "sdns-it-auth")
+        # "local", but the other one's must not.  CLUSTER_PEERS is given
+        # explicitly on both, as t28 does, instead of relying on DNS to
+        # pick up a new record in time.
+        remove(nodes[0])
         nodes = ("sdns-it-res", "sdns-it-res2")
+        peers = {"CLUSTER_PEERS": f"{RES4},{RES_B}"}
+        tls_node(nodes[0], RES4, source, PANEL_USER=user, PANEL_PASSWORD=password,
+                 PANEL_ALLOW=f"{A4}/32", STATS_INTERVAL="60s", **peers)
         tls_node(nodes[1], RES_B, source, PANEL_USER=user, PANEL_PASSWORD=password,
-                 PANEL_ALLOW=f"{A4}/32", STATS_INTERVAL="60s")
+                 PANEL_ALLOW=f"{A4}/32", STATS_INTERVAL="60s", **peers)
+        wait_log(nodes[0], "tls: DoT on port 853", timeout=300)
         wait_log(nodes[1], "tls: DoT on port 853", timeout=300)
-        # Node 1 already logged one "stats 1m:" before the zone changed; wait
-        # for a second one, from after it can see both A records.
-        wait_log(nodes[0], "stats 1m:", count=2, timeout=120)
+        wait_log(nodes[0], "stats 1m:", timeout=90)
         wait_log(nodes[1], "stats 1m:", timeout=90)
         body0 = lab.run("a", "python3", "-", RES4, user, password, stdin=PANEL_BODY).stdout
         body1 = lab.run("a", "python3", "-", RES_B, user, password, stdin=PANEL_BODY).stdout
