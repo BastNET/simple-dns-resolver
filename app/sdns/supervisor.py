@@ -571,7 +571,7 @@ class Supervisor:
             # A moment of chance, so nodes started together do not all ask at once.
             if self.config.cluster_secret and not self.serving:
                 self.next_certificate = time.monotonic() + 5 + random.randrange(60)
-        if self.config.panel_user:
+        if self.config.tls_domain:
             self.panel = panel.start(self.config, self.certificate,
                                      f"{unboundconf.STATE_DIR}/panel.db", self.panel_hostnames)
         self.start_unbound()

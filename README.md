@@ -200,8 +200,12 @@ PANEL_ALLOW=203.0.113.9/32          # who may open the panel; 0.0.0.0/0,::/0 for
 ```
 
 It is served on `https://TLS_DOMAIN:8443/`, on the same certificate as DoT and
-DoH, so it needs `TLS_DOMAIN` set.  Port 8443 is open automatically with host
-networking; with [bridge networking](#bridge-networking) publish it too.  Stats
+DoH, so it needs `TLS_DOMAIN` set.  `https://TLS_DOMAIN:8443/healthz` needs no
+credentials and is served whenever `TLS_DOMAIN` alone is set, even without
+`PANEL_USER`: the same recursion check as [Health](#health), for an external
+monitor to poll (200 if it resolved, 503 otherwise, plain text body).  Port
+8443 is open automatically with host networking; with [bridge
+networking](#bridge-networking) publish it too.  Stats
 history (14 days) is kept in the state volume, so it survives a restart; a
 node or peer not written to in a while (3 of its own report intervals) drops
 off the page itself, rather than wait out the 14 days.  The log tail is not
@@ -457,7 +461,8 @@ above do.
 The check resolves a random name under `root-servers.net` through the local
 server, so it fails when recursion fails, not only when the process is gone.
 It needs internet access.  Note that Docker marks a container unhealthy but
-does not restart it by itself.
+does not restart it by itself.  The same check is also reachable over HTTPS,
+for an external monitor, as [the panel's `/healthz`](#panel).
 
 ## Tuning the host
 

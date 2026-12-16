@@ -757,6 +757,16 @@ connection.request("GET", "/", headers={"Authorization": "Basic " + auth})
 print(connection.getresponse().read().decode())
 """
 
+# /healthz, with no credentials at all: what an external monitor would send.
+HEALTHZ = r"""
+import http.client, ssl, sys
+context = ssl._create_unverified_context()
+connection = http.client.HTTPSConnection(sys.argv[1], 8443, timeout=5, context=context)
+connection.request("GET", "/healthz")
+response = connection.getresponse()
+print(response.status, response.read().decode().strip())
+"""
+
 
 # Put another certificate where the node's own is, as a renewal does.
 REPLACE_CERTIFICATE = r"""
@@ -902,6 +912,11 @@ def t29_panel():
         log = logs(nodes[0])
         assert password not in log and "PANEL_PASSWORD" not in log, "the password was logged"
 
+        # /healthz needs no credentials, and PANEL_ALLOW does not apply to it
+        # either: an external monitor is not a panel user.
+        out = lab.run("b", "python3", "-", RES4, stdin=HEALTHZ).stdout
+        expect(out.strip(), "200 resolving", "healthz, no credentials\n" + out)
+
         # TLS_NAME resolves to just this node here, so it ends up asking
         # itself for stats too; that must fold into one row, not two.
         body = lab.run("a", "python3", "-", RES4, user, password, stdin=PANEL_BODY).stdout
@@ -934,6 +949,16 @@ def t29_panel():
         expect("cluster_peers" in body0 and RES4 in body0 and RES_B in body0, True,
               "configured cluster_peers shown\n" + body0)
         expect("certificate_days_left" in body0, True, "certificate info shown\n" + body0)
+
+        # /healthz works even with no PANEL_USER at all; the dashboard does not.
+        remove(*nodes)
+        nodes = ("sdns-it-res",)
+        tls_node(nodes[0], RES4, source)
+        wait_log(nodes[0], "tls: DoT on port 853", timeout=300)
+        out = lab.run("a", "python3", "-", RES4, stdin=HEALTHZ).stdout
+        expect(out.strip(), "200 resolving", "healthz without PANEL_USER\n" + out)
+        out = lab.run("a", "python3", "-", RES4, "x", "x", stdin=PANEL_CHECK).stdout
+        expect("NOAUTH None" in out, True, "dashboard off without PANEL_USER\n" + out)
     finally:
         remove(*nodes, "sdns-it-pebble")
         lab.write("bench.zone", base)

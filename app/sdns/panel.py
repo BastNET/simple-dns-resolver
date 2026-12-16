@@ -1,11 +1,12 @@
 """A read-only panel: this node's and its peers' stats, and a log tail.
 
-Off unless PANEL_USER and PANEL_PASSWORD are both set.  Runs inside the main
-process, on the same certificate as DoT and DoH, on its own port (8443); checked
-with HTTP basic auth and the PANEL_ALLOW list, same shape as ALLOW.  No
-styling, no JavaScript: one page, built from the stats/settings/blocklist
-history kept in a small SQLite file (so it survives a restart) and a tail of
-this node's own log kept in memory.
+Off unless TLS_DOMAIN is set.  Runs inside the main process, on the same
+certificate as DoT and DoH, on its own port (8443).  /healthz needs no
+credentials, for an external monitor; the rest of the page needs PANEL_USER
+and PANEL_PASSWORD too, checked with HTTP basic auth and the PANEL_ALLOW
+list, same shape as ALLOW.  No styling, no JavaScript: one page, built from
+the stats/settings/blocklist history kept in a small SQLite file (so it
+survives a restart) and a tail of this node's own log kept in memory.
 """
 
 import base64
@@ -19,6 +20,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import health
 from . import log
 from . import stats as stats_module
 from . import sysinfo
@@ -199,6 +201,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         panel = self.server.panel
+        if self.path == "/healthz":
+            # Open to anyone: an external monitor has no panel credentials,
+            # and this is the same recursion check as Docker's own, over
+            # HTTPS instead of a shell exec.
+            healthy, description = health.check()
+            body = (description + "\n").encode()
+            self.send_response(200 if healthy else 503)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if not panel.config.panel_user:
+            self.close_connection = True  # the dashboard itself is off
+            return
         if not allowed(self.client_address[0], panel.config.panel_allow_v4,
                       panel.config.panel_allow_v6, panel.hostnames):
             self.close_connection = True  # no hint that anything is here
@@ -281,11 +298,14 @@ class Panel:
 def start(config, certificate, db_path, hostnames=None):
     """Build the panel, start it in a background thread, and start logging to it.
 
-    Returns None if PANEL_USER is not set.
+    /healthz is served whenever TLS_DOMAIN is set, with no credentials, for
+    an external monitor; the rest of the page needs PANEL_USER and
+    PANEL_PASSWORD too.  Returns None if TLS_DOMAIN is not set.
     """
-    if not config.panel_user:
+    if not config.tls_domain:
         return None
     panel = Panel(config, certificate, db_path, hostnames)
-    log.sink = panel.sink
+    if config.panel_user:
+        log.sink = panel.sink
     threading.Thread(target=panel.run, daemon=True).start()
     return panel

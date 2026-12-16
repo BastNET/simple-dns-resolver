@@ -1,9 +1,10 @@
 import base64
 import tempfile
 import unittest
+from unittest import mock
 
 import context  # noqa: F401
-from sdns import panel
+from sdns import log, panel
 
 
 def basic(user, password):
@@ -178,6 +179,71 @@ class Render(unittest.TestCase):
     def test_the_refresh_interval_is_shown_as_plain_text(self):
         body = panel.render("/does/not/exist", [], "x").decode()
         self.assertIn(f"Refreshes every {panel.REFRESH_SECONDS}s", body)
+
+
+def config(tls_domain="n.example.com", panel_user=""):
+    return mock.Mock(tls_domain=tls_domain, panel_user=panel_user)
+
+
+class Start(unittest.TestCase):
+    """The listener thread itself is not started here -- that needs a real
+    socket and certificate, exercised instead by the integration test."""
+
+    def setUp(self):
+        self.addCleanup(setattr, log, "sink", log.sink)
+        patcher = mock.patch.object(panel.threading, "Thread")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_off_without_tls_domain(self):
+        self.assertIsNone(panel.start(config(tls_domain=""), None, "/does/not/matter"))
+
+    def test_healthz_only_without_panel_user(self):
+        log.sink = None
+        result = panel.start(config(panel_user=""), None, "/does/not/matter")
+        self.assertIsNotNone(result)
+        self.assertIsNone(log.sink)  # no log tail kept: the dashboard is off
+
+    def test_logs_to_the_panel_with_panel_user(self):
+        result = panel.start(config(panel_user="admin"), None, "/does/not/matter")
+        self.assertEqual(log.sink.__self__, result)
+
+
+class Handler(unittest.TestCase):
+    """do_GET against a stand-in request/server, no real socket."""
+
+    def request(self, path, panel_user="admin"):
+        handler = panel.Handler.__new__(panel.Handler)
+        handler.path = path
+        handler.client_address = ("203.0.113.9", 12345)
+        handler.headers = {}
+        handler.server = mock.Mock()
+        handler.server.panel.config = config(panel_user=panel_user)
+        handler.server.panel.hostnames = None
+        handler.wfile = mock.Mock()
+        handler.send_response = mock.Mock()
+        handler.send_header = mock.Mock()
+        handler.end_headers = mock.Mock()
+        handler.close_connection = False
+        with mock.patch.object(panel, "allowed", return_value=True):
+            handler.do_GET()
+        return handler
+
+    def test_healthz_needs_no_credentials_or_allow_list(self):
+        with mock.patch.object(panel.health, "check", return_value=(True, "resolving")):
+            handler = self.request("/healthz", panel_user="")
+        handler.send_response.assert_called_with(200)
+        handler.wfile.write.assert_called_with(b"resolving\n")
+
+    def test_healthz_reports_a_failure_as_503(self):
+        with mock.patch.object(panel.health, "check", return_value=(False, "no answer")):
+            handler = self.request("/healthz")
+        handler.send_response.assert_called_with(503)
+
+    def test_the_dashboard_is_off_without_panel_user(self):
+        handler = self.request("/", panel_user="")
+        self.assertTrue(handler.close_connection)
+        handler.send_response.assert_not_called()
 
 
 if __name__ == "__main__":
