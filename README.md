@@ -180,15 +180,14 @@ other.  A node with a different `CLUSTER_SECRET` is warned about.
 
 A read-only page of this node's own stats and, with `CLUSTER_SECRET` also set,
 every reachable peer's: a Nodes table (the [statistics](#statistics) line per
-node, plus a combined row), a System table (load, memory, disk, network per
-node), a Blocklists table (sources, domain count, size) and a Settings table
-that puts this node's non-secret settings next to each peer's, with a mismatch
-between nodes called out -- plus a tail of this node's own log. If this
-node's own public address is one of the peers (usually true: it is what
-`TLS_DOMAIN` resolves to), its row is labelled "that address (local)" rather
-than listed twice. Off unless
-both `PANEL_USER` and `PANEL_PASSWORD` are set; `PANEL_ALLOW` is then required
-too, in the same form as `ALLOW`:
+node plus its load/memory/disk/network, and a combined row) and a Settings
+table that puts this node's non-secret settings next to each peer's -- its
+blocklist (sources, domain count, size) among them -- with a mismatch between
+nodes called out, plus a tail of this node's own log. If this node's own
+public address is one of the peers (usually true: it is what `TLS_DOMAIN`
+resolves to), its row is labelled "that address (local)" rather than listed
+twice. Off unless both `PANEL_USER` and `PANEL_PASSWORD` are set; `PANEL_ALLOW`
+is then required too, in the same form as `ALLOW`:
 
 ```sh
 PANEL_USER=admin

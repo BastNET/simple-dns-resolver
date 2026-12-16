@@ -93,11 +93,15 @@ def allowed(address, v4, v6, hostnames):
 def _node_row(label, at, payload):
     age = f"{int(time.time() - at)}s ago" if at else "-"
     line = html.escape(stats_module.format_line("", payload.get("stats", {})))
-    return f"<tr><td>{html.escape(label)}</td><td>{age}</td><td>{line}</td></tr>"
+    info = sysinfo.describe(payload.get("system") or {})
+    return (f"<tr><td>{html.escape(label)}</td><td>{age}</td><td>{line}</td>"
+           f"<td>{info['load']}</td><td>{info['memory']}</td><td>{info['disk']}</td>"
+           f"<td>{info['network']}</td></tr>")
 
 
 def _nodes_table(rows):
-    body = ["<table border=1 cellpadding=4><tr><th>node</th><th>as of</th><th></th></tr>"]
+    body = ["<table border=1 cellpadding=4><tr><th>node</th><th>as of</th><th></th>"
+           "<th>load (1m)</th><th>memory</th><th>disk</th><th>network (rx/tx)</th></tr>"]
     for node in sorted(rows):
         at, payload = rows[node]
         body.append(_node_row(node, at, payload))
@@ -108,31 +112,9 @@ def _nodes_table(rows):
     return "".join(body)
 
 
-def _system_table(rows):
-    body = ["<table border=1 cellpadding=4><tr><th>node</th><th>load (1m)</th>"
-           "<th>memory</th><th>disk</th><th>network (rx/tx)</th></tr>"]
-    for node in sorted(rows):
-        info = sysinfo.describe(rows[node][1].get("system") or {})
-        body.append(f"<tr><td>{html.escape(node)}</td><td>{info['load']}</td>"
-                    f"<td>{info['memory']}</td><td>{info['disk']}</td>"
-                    f"<td>{info['network']}</td></tr>")
-    body.append("</table>")
-    return "".join(body)
-
-
-def _blocklist_table(rows):
-    body = ["<table border=1 cellpadding=4><tr><th>node</th><th>domains</th>"
-           "<th>weight (RPZ rules)</th><th>sources</th><th>failed</th><th>built</th></tr>"]
-    for node in sorted(rows):
-        info = rows[node][1].get("blocklist") or {}
-        updated = info.get("updated")
-        age = f"{int(time.time() - updated)}s ago" if updated else "-"
-        body.append(
-            f"<tr><td>{html.escape(node)}</td><td>{info.get('domains', '-')}</td>"
-            f"<td>{info.get('weight', '-')}</td><td>{len(info.get('urls', []))}</td>"
-            f"<td>{info.get('failed', 0)}</td><td>{age}</td></tr>")
-    body.append("</table>")
-    return "".join(body)
+# These are always different between nodes (a timestamp, essentially), so
+# flagging them as a mismatch to fix would be noise, not a finding.
+NOISY_SETTINGS = {"blocklist_built"}
 
 
 def _format_setting(value):
@@ -141,16 +123,30 @@ def _format_setting(value):
     return "-" if value is None else str(value)
 
 
+def _effective_settings(payload):
+    """This node's settings plus its blocklist, as one flat dict for the table."""
+    settings = dict(payload.get("settings", {}))
+    info = payload.get("blocklist") or {}
+    updated = info.get("updated")
+    settings["blocklist_domains"] = info.get("domains")
+    settings["blocklist_weight"] = info.get("weight")
+    settings["blocklist_sources"] = len(info["urls"]) if "urls" in info else None
+    settings["blocklist_built"] = f"{int(time.time() - updated)}s ago" if updated else None
+    return settings
+
+
 def _settings_table(rows):
-    """This node's settings next to each peer's; a mismatch is marked, not hidden."""
+    """This node's settings and blocklist next to each peer's; a mismatch is marked."""
     nodes = sorted(rows)
-    keys = sorted({key for _, payload in rows.values() for key in payload.get("settings", {})})
+    merged = {node: _effective_settings(payload) for node, (_, payload) in rows.items()}
+    keys = sorted({key for settings in merged.values() for key in settings})
     body = ["<table border=1 cellpadding=4><tr><th>setting</th>"]
     body += [f"<th>{html.escape(node)}</th>" for node in nodes]
     body.append("</tr>")
     for key in keys:
-        values = [rows[node][1].get("settings", {}).get(key) for node in nodes]
-        differs = len(nodes) > 1 and any(v != values[0] for v in values[1:])
+        values = [merged[node].get(key) for node in nodes]
+        differs = (key not in NOISY_SETTINGS and len(nodes) > 1
+                  and any(v != values[0] for v in values[1:]))
         label = f"<b>{html.escape(key)} (differs)</b>" if differs else html.escape(key)
         cells = "".join(f"<td>{html.escape(_format_setting(v))}</td>" for v in values)
         body.append(f"<tr><td>{label}</td>{cells}</tr>")
@@ -162,10 +158,6 @@ def render(db_path, log_lines, domain):
     rows = latest(db_path)
     body = [f"<h1>{html.escape(domain)}</h1>", "<h2>Nodes</h2>", _nodes_table(rows)]
     if rows:
-        body.append("<h2>System</h2>")
-        body.append(_system_table(rows))
-        body.append("<h2>Blocklists</h2>")
-        body.append(_blocklist_table(rows))
         body.append("<h2>Settings</h2>")
         body.append(_settings_table(rows))
     body.append("<h2>Recent log (this node)</h2><pre>")

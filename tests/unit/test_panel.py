@@ -97,7 +97,7 @@ class Render(unittest.TestCase):
         self.assertIn(f'<meta http-equiv="refresh" content="{panel.REFRESH_SECONDS}">', body)
         self.assertNotIn("<script", body)
 
-    def test_shows_each_nodes_blocklist(self):
+    def test_shows_each_nodes_blocklist_in_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             path = f"{directory}/panel.db"
             panel.record(path, {"a": {"blocklist": {"urls": ["u1", "u2"], "domains": 846641,
@@ -106,7 +106,16 @@ class Render(unittest.TestCase):
             body = panel.render(path, [], "x").decode()
         self.assertIn("846641", body)
         self.assertIn("634980", body)
+        self.assertIn("blocklist_sources", body)
         self.assertIn("<td>2</td>", body)  # two sources
+
+    def test_a_different_blocklist_build_time_is_not_flagged_as_a_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"blocklist": {"urls": [], "updated": 100}},
+                               "b": {"blocklist": {"urls": [], "updated": 200}}})
+            body = panel.render(path, [], "x").decode()
+        self.assertNotIn("blocklist_built (differs)", body)
 
     def test_settings_mismatch_is_marked(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -117,7 +126,7 @@ class Render(unittest.TestCase):
         self.assertIn("stats_interval (differs)", body)
         self.assertNotIn("max_qps (differs)", body)
 
-    def test_shows_each_nodes_system_resources(self):
+    def test_shows_each_nodes_system_resources_next_to_its_stats(self):
         with tempfile.TemporaryDirectory() as directory:
             path = f"{directory}/panel.db"
             panel.record(path, {"a": {"system": {"load1": 0.42, "mem_used_mib": 500,
