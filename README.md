@@ -200,11 +200,12 @@ PANEL_ALLOW=203.0.113.9/32          # who may open the panel; 0.0.0.0/0,::/0 for
 It is served on `https://TLS_DOMAIN:8443/`, on the same certificate as DoT and
 DoH, so it needs `TLS_DOMAIN` set.  Port 8443 is open automatically with host
 networking; with [bridge networking](#bridge-networking) publish it too.  Stats
-history (14 days) is kept in the state volume, so it survives a restart; the
-log tail is not and starts empty each time.  No styling, no JavaScript: it
-reloads itself
-every 60s with a plain `<meta http-equiv="refresh">` tag.  Read only: it
-cannot change a setting or restart anything.
+history (14 days) is kept in the state volume, so it survives a restart; a
+node or peer not written to in a while (3 of its own report intervals) drops
+off the page itself, rather than wait out the 14 days.  The log tail is not
+kept and starts empty each time.  No styling, no JavaScript: it reloads
+itself every 60s with a plain `<meta http-equiv="refresh">` tag.  Read only:
+it cannot change a setting or restart anything.
 
 ## Networking
 

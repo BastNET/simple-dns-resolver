@@ -45,8 +45,20 @@ def record(path, rows, when=None):
         connection.close()
 
 
-def latest(path):
-    """{node: (at, values)}, the newest row of each node; {} if there is none yet."""
+STALE_AFTER = 3  # a row older than this many of its own report intervals is dropped
+DEFAULT_INTERVAL = 300  # assumed when a row predates "settings" or omits it
+
+
+def latest(path, now=None):
+    """{node: (at, values)}, the newest row of each node; {} if there is none yet.
+
+    A node key that stops being written to -- a retired peer, or (as when this
+    changed) a node's own address no longer shown apart from "local" -- would
+    otherwise sit here, unchanged, for up to KEEP_DAYS: its last row is still
+    the newest one under that key.  Drop rows too old for their own report
+    interval to explain, instead of waiting for the day-based prune.
+    """
+    now = time.time() if now is None else now
     try:
         connection = sqlite3.connect(path, timeout=5)
     except sqlite3.OperationalError:
@@ -59,7 +71,13 @@ def latest(path):
         return {}
     finally:
         connection.close()
-    return {node: (at, json.loads(data)) for node, at, data in rows}
+    result = {}
+    for node, at, data in rows:
+        values = json.loads(data)
+        interval = values.get("settings", {}).get("stats_interval") or DEFAULT_INTERVAL
+        if now - at <= STALE_AFTER * interval:
+            result[node] = (at, values)
+    return result
 
 
 def check_auth(header, user, password):

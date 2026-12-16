@@ -58,7 +58,7 @@ class Store(unittest.TestCase):
             path = f"{directory}/panel.db"
             panel.record(path, {"a": {"q": 1}, "b": {"q": 2}}, when=100)
             panel.record(path, {"a": {"q": 3}}, when=200)
-            rows = panel.latest(path)
+            rows = panel.latest(path, now=200)
             self.assertEqual(rows["a"], (200, {"q": 3}))
             self.assertEqual(rows["b"], (100, {"q": 2}))
 
@@ -67,7 +67,22 @@ class Store(unittest.TestCase):
             path = f"{directory}/panel.db"
             panel.record(path, {"a": {"q": 1}}, when=0)
             panel.record(path, {"a": {"q": 2}}, when=panel.KEEP_DAYS * 86400 + 10)
-            self.assertEqual(panel.latest(path)["a"], (panel.KEEP_DAYS * 86400 + 10, {"q": 2}))
+            now = panel.KEEP_DAYS * 86400 + 10
+            self.assertEqual(panel.latest(path, now=now)["a"], (now, {"q": 2}))
+
+    def test_a_node_no_longer_written_to_eventually_drops_out(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"settings": {"stats_interval": 60}}}, when=1000)
+            self.assertIn("a", panel.latest(path, now=1000 + 3 * 60))
+            self.assertNotIn("a", panel.latest(path, now=1000 + 3 * 60 + 1))
+
+    def test_a_row_without_settings_uses_the_default_interval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"q": 1}}, when=1000)
+            self.assertIn("a", panel.latest(path, now=1000 + 3 * panel.DEFAULT_INTERVAL))
+            self.assertNotIn("a", panel.latest(path, now=1000 + 3 * panel.DEFAULT_INTERVAL + 1))
 
 
 class Render(unittest.TestCase):
