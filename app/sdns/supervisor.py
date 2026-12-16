@@ -514,6 +514,13 @@ class Supervisor:
         if self.peers:
             self.peers.push_stats(payload)
             for address, peer_payload in self.peers.pull_stats():
+                # The cluster's own address list usually includes this node's
+                # public address, which then answers its own request with the
+                # very values just pushed above: the same row as "local", so
+                # merge them under that address instead of showing it twice.
+                if peer_payload == payload:
+                    rows[f"{address} (local)"] = rows.pop("local", payload)
+                    continue
                 rows[address] = peer_payload
         if self.panel:
             panel.record(self.panel.db_path, rows)
