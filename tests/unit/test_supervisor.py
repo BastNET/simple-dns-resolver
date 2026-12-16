@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest import mock
 
@@ -79,17 +80,21 @@ class ReportStats(unittest.TestCase):
 
     def test_the_own_public_address_merges_into_local(self):
         # Capture the exact payload report_stats pushes, then have pull_stats
-        # hand that same payload straight back, as a self-answered peer would.
+        # hand it back through a real JSON round-trip, as a self-answered peer
+        # would: a plain "==" would miss this, since stats.snapshot() puts
+        # tuples in cache_counts/cache_mib, and JSON turns those into lists.
         node = supervisor.Supervisor.__new__(supervisor.Supervisor)
         node.config = config_module.Config(
             allow_v4=("0.0.0.0/0",), allow_v6=(), max_qps=200, blocklist_urls=(),
             blocklist_interval=86400, workers=None, log_level=0, update_day=1,
             stats_interval=300)
-        node.control = mock.Mock(return_value=(True, "total.num.queries=0\n"))
+        node.control = mock.Mock(return_value=(True,
+            "total.num.queries=10\nmsg.cache.count=5\nrrset.cache.count=9\n"
+            "mem.cache.message=1048576\nmem.cache.rrset=2097152\n"))
         node.zone_blocks = mock.Mock(total=0)
         node.zone_blocks_reported = 0
         node.unbound = mock.Mock(pid=1)
-        node.sizing = mock.Mock(msg_mib=1, rrset_mib=1)
+        node.sizing = mock.Mock(msg_mib=16, rrset_mib=16)
         node.sys_previous = None
         node.peers = mock.Mock()
         node.panel = None
@@ -99,12 +104,13 @@ class ReportStats(unittest.TestCase):
                 mock.patch.object(supervisor.log, "warn"), \
                 mock.patch.object(supervisor.blocklist, "summary", return_value={}), \
                 mock.patch.object(supervisor.time, "monotonic", return_value=0):
-            node.peers.pull_stats = mock.Mock(side_effect=lambda: [("198.51.100.5",
-                                                                     pushed["payload"])])
+            node.peers.pull_stats = mock.Mock(side_effect=lambda: [(
+                "198.51.100.5", json.loads(json.dumps(pushed["payload"])))])
             node.panel = mock.Mock(db_path="/does/not/matter")
             with mock.patch.object(supervisor.panel, "record") as recorded:
                 node.report_stats()
         rows = recorded.call_args[0][1]
+        self.assertIsInstance(pushed["payload"]["stats"]["cache_counts"], tuple)
         self.assertNotIn("local", rows)
         self.assertIn("198.51.100.5 (local)", rows)
         self.assertEqual(len(rows), 1)

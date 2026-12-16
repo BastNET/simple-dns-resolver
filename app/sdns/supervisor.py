@@ -1,5 +1,6 @@
 """Main process: configure and run Unbound, and schedule the periodic jobs."""
 
+import json
 import os
 import random
 import pwd
@@ -518,7 +519,13 @@ class Supervisor:
                 # public address, which then answers its own request with the
                 # very values just pushed above: the same row as "local", so
                 # merge them under that address instead of showing it twice.
-                if peer_payload == payload:
+                # Compared as JSON, not as Python objects: payload still has
+                # the tuples stats.snapshot() made, peer_payload only ever had
+                # the lists a JSON round-trip turns them into, even when it
+                # is this node answering itself.
+                same = (json.dumps(peer_payload, sort_keys=True) ==
+                       json.dumps(payload, sort_keys=True, default=list))
+                if same:
                     rows[f"{address} (local)"] = rows.pop("local", payload)
                     continue
                 rows[address] = peer_payload
