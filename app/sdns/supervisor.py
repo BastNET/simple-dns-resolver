@@ -13,7 +13,8 @@ import threading
 import time
 
 from . import (blocklist, certificate, cluster, dynamic, health, log, merge, panel, pkgupdate,
-               resources, stats, unboundconf)
+               resources, stats, sysinfo, unboundconf)
+from . import config
 from .config import ConfigError, load, redact
 
 BLOCKLIST_DIR = f"{unboundconf.STATE_DIR}/blocklist"
@@ -84,6 +85,7 @@ class Supervisor:
         self.next_stats = None
         self.zone_blocks = log.Counter()
         self.zone_blocks_reported = 0
+        self.sys_previous = None
         self.certificate = certificate.Certificate(
             config.tls_domain, config.acme_server,
             unboundconf.STATE_DIR) if config.tls_domain else None
@@ -501,14 +503,18 @@ class Supervisor:
                                 total - self.zone_blocks_reported)
         self.zone_blocks_reported = total
         log.info(stats.format_line(f"stats {values['seconds'] / 60:.0f}m: ", values))
-        rows = {"local": values}
+        system, self.sys_previous = sysinfo.report(self.sys_previous)
+        log.info(sysinfo.format_line(system))
+        payload = {"stats": values, "settings": config.shareable(self.config),
+                   "blocklist": blocklist.summary(BLOCKLIST_DIR), "system": system}
+        # Peers' numbers go to the panel only, not to this node's own log: a
+        # 3-node docker-compose logs quickly turns into mostly other nodes'
+        # noise otherwise.  pull_stats() still runs so the panel has them.
+        rows = {"local": payload}
         if self.peers:
-            self.peers.push_stats(values)
-            for address, peer_values in self.peers.pull_stats():
-                rows[address] = peer_values
-                log.info(stats.format_line(f"stats [{address}]: ", peer_values))
-            if len(rows) > 1:
-                log.info(stats.format_line("stats [all]: ", stats.combine(rows.values())))
+            self.peers.push_stats(payload)
+            for address, peer_payload in self.peers.pull_stats():
+                rows[address] = peer_payload
         if self.panel:
             panel.record(self.panel.db_path, rows)
         self.next_stats = time.monotonic() + self.config.stats_interval

@@ -179,10 +179,13 @@ other.  A node with a different `CLUSTER_SECRET` is warned about.
 ## Panel
 
 A read-only page of this node's own stats and, with `CLUSTER_SECRET` also set,
-every reachable peer's: the same numbers as the [statistics](#statistics) line,
-plus a tail of this node's own log.  Off unless both `PANEL_USER` and
-`PANEL_PASSWORD` are set; `PANEL_ALLOW` is then required too, in the same form
-as `ALLOW`:
+every reachable peer's: a Nodes table (the [statistics](#statistics) line per
+node, plus a combined row), a System table (load, memory, disk, network per
+node), a Blocklists table (sources, domain count, size) and a Settings table
+that puts this node's non-secret settings next to each peer's, with a mismatch
+between nodes called out -- plus a tail of this node's own log. Off unless
+both `PANEL_USER` and `PANEL_PASSWORD` are set; `PANEL_ALLOW` is then required
+too, in the same form as `ALLOW`:
 
 ```sh
 PANEL_USER=admin
@@ -194,8 +197,10 @@ It is served on `https://TLS_DOMAIN:8443/`, on the same certificate as DoT and
 DoH, so it needs `TLS_DOMAIN` set.  Port 8443 is open automatically with host
 networking; with [bridge networking](#bridge-networking) publish it too.  Stats
 history (14 days) is kept in the state volume, so it survives a restart; the
-log tail is not and starts empty each time.  No styling, no JavaScript, read
-only: it cannot change a setting or restart anything.
+log tail is not and starts empty each time.  No styling, no JavaScript: it
+reloads itself
+every 60s with a plain `<meta http-equiv="refresh">` tag.  Read only: it
+cannot change a setting or restart anything.
 
 ## Networking
 
@@ -426,18 +431,18 @@ stats 5m: q=1500  qps=5.0   blocked=180(12%)   hit=80%  nx=45    fail=2    limit
 Totals only: no client addresses or query names.  The resolver's own health
 checks are included, a handful per interval.
 
+A second line, same interval, covers the host itself:
+
+```
+system: load=0.42 mem=612/967MiB disk=8/20GiB net(rx/tx)=12/3KiB/s
+```
+
 With `CLUSTER_SECRET` set, each node also asks every peer for its own latest
-line (the same message channel as the certificate, so nothing new to open) and
-logs one line per reachable peer, by address, plus one `[all]` line adding the
-counts together:
-
-```
-stats [198.51.100.20]: q=317 ...
-stats [all]: q=1817 ...
-```
-
-A peer that does not answer is simply left out of that round.  See [Panel](#panel)
-for the same numbers on a page instead of in the log.
+numbers (the same message channel as the certificate, so nothing new to open),
+plus the peer's blocklist and a few non-secret settings, to show on the
+[panel](#panel) -- a 3-node `docker logs` was mostly other nodes' lines
+otherwise, so none of this goes to the log, only this node's own two lines
+above do.
 
 ## Health
 

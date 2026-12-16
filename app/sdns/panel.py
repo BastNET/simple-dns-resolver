@@ -2,9 +2,10 @@
 
 Off unless PANEL_USER and PANEL_PASSWORD are both set.  Runs inside the main
 process, on the same certificate as DoT and DoH, on its own port (8443); checked
-with HTTP basic auth and the PANEL_ALLOW list, same shape as ALLOW.  No styling,
-no JavaScript: one page, built from the stats history kept in a small SQLite
-file (so it survives a restart) and a tail of this node's own log kept in memory.
+with HTTP basic auth and the PANEL_ALLOW list, same shape as ALLOW.  No
+styling, no JavaScript: one page, built from the stats/settings/blocklist
+history kept in a small SQLite file (so it survives a restart) and a tail of
+this node's own log kept in memory.
 """
 
 import base64
@@ -20,11 +21,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import log
 from . import stats as stats_module
+from . import sysinfo
 from .challenge import listen
 
 PORT = 8443
 KEEP_DAYS = 14
 HISTORY_ROWS = 48  # per node, on the page
+REFRESH_SECONDS = 60  # the page reloads itself this often
 
 
 def record(path, rows, when=None):
@@ -87,27 +90,90 @@ def allowed(address, v4, v6, hostnames):
     return False
 
 
-def _row(label, at, values):
+def _node_row(label, at, payload):
     age = f"{int(time.time() - at)}s ago" if at else "-"
-    line = html.escape(stats_module.format_line("", values))
+    line = html.escape(stats_module.format_line("", payload.get("stats", {})))
     return f"<tr><td>{html.escape(label)}</td><td>{age}</td><td>{line}</td></tr>"
+
+
+def _nodes_table(rows):
+    body = ["<table border=1 cellpadding=4><tr><th>node</th><th>as of</th><th></th></tr>"]
+    for node in sorted(rows):
+        at, payload = rows[node]
+        body.append(_node_row(node, at, payload))
+    if len(rows) > 1:
+        combined = stats_module.combine([payload.get("stats", {}) for _, payload in rows.values()])
+        body.append(_node_row(f"all {len(rows)} nodes", time.time(), {"stats": combined}))
+    body.append("</table>")
+    return "".join(body)
+
+
+def _system_table(rows):
+    body = ["<table border=1 cellpadding=4><tr><th>node</th><th>load (1m)</th>"
+           "<th>memory</th><th>disk</th><th>network (rx/tx)</th></tr>"]
+    for node in sorted(rows):
+        info = sysinfo.describe(rows[node][1].get("system") or {})
+        body.append(f"<tr><td>{html.escape(node)}</td><td>{info['load']}</td>"
+                    f"<td>{info['memory']}</td><td>{info['disk']}</td>"
+                    f"<td>{info['network']}</td></tr>")
+    body.append("</table>")
+    return "".join(body)
+
+
+def _blocklist_table(rows):
+    body = ["<table border=1 cellpadding=4><tr><th>node</th><th>domains</th>"
+           "<th>weight (RPZ rules)</th><th>sources</th><th>failed</th><th>built</th></tr>"]
+    for node in sorted(rows):
+        info = rows[node][1].get("blocklist") or {}
+        updated = info.get("updated")
+        age = f"{int(time.time() - updated)}s ago" if updated else "-"
+        body.append(
+            f"<tr><td>{html.escape(node)}</td><td>{info.get('domains', '-')}</td>"
+            f"<td>{info.get('weight', '-')}</td><td>{len(info.get('urls', []))}</td>"
+            f"<td>{info.get('failed', 0)}</td><td>{age}</td></tr>")
+    body.append("</table>")
+    return "".join(body)
+
+
+def _format_setting(value):
+    if isinstance(value, (list, tuple)):
+        return ", ".join(str(item) for item in value) if value else "-"
+    return "-" if value is None else str(value)
+
+
+def _settings_table(rows):
+    """This node's settings next to each peer's; a mismatch is marked, not hidden."""
+    nodes = sorted(rows)
+    keys = sorted({key for _, payload in rows.values() for key in payload.get("settings", {})})
+    body = ["<table border=1 cellpadding=4><tr><th>setting</th>"]
+    body += [f"<th>{html.escape(node)}</th>" for node in nodes]
+    body.append("</tr>")
+    for key in keys:
+        values = [rows[node][1].get("settings", {}).get(key) for node in nodes]
+        differs = len(nodes) > 1 and any(v != values[0] for v in values[1:])
+        label = f"<b>{html.escape(key)} (differs)</b>" if differs else html.escape(key)
+        cells = "".join(f"<td>{html.escape(_format_setting(v))}</td>" for v in values)
+        body.append(f"<tr><td>{label}</td>{cells}</tr>")
+    body.append("</table>")
+    return "".join(body)
 
 
 def render(db_path, log_lines, domain):
     rows = latest(db_path)
-    body = [f"<h1>{html.escape(domain)}</h1>", "<h2>Nodes</h2>",
-           "<table border=1 cellpadding=4><tr><th>node</th><th>as of</th><th></th></tr>"]
-    for node in sorted(rows):
-        at, values = rows[node]
-        body.append(_row(node, at, values))
-    if len(rows) > 1:
-        combined = stats_module.combine([values for _, values in rows.values()])
-        body.append(_row(f"all {len(rows)} nodes", time.time(), combined))
-    body.append("</table><h2>Recent log (this node)</h2><pre>")
+    body = [f"<h1>{html.escape(domain)}</h1>", "<h2>Nodes</h2>", _nodes_table(rows)]
+    if rows:
+        body.append("<h2>System</h2>")
+        body.append(_system_table(rows))
+        body.append("<h2>Blocklists</h2>")
+        body.append(_blocklist_table(rows))
+        body.append("<h2>Settings</h2>")
+        body.append(_settings_table(rows))
+    body.append("<h2>Recent log (this node)</h2><pre>")
     body.append(html.escape("".join(log_lines)))
     body.append("</pre>")
     return ("<!DOCTYPE html><html><head><title>" + html.escape(domain) +
-           "</title></head><body>" + "".join(body) + "</body></html>").encode()
+           f'</title><meta http-equiv="refresh" content="{REFRESH_SECONDS}">' +
+           "</head><body>" + "".join(body) + "</body></html>").encode()
 
 
 class Handler(BaseHTTPRequestHandler):

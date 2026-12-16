@@ -80,7 +80,8 @@ class Render(unittest.TestCase):
     def test_includes_each_node_and_a_combined_row(self):
         with tempfile.TemporaryDirectory() as directory:
             path = f"{directory}/panel.db"
-            panel.record(path, {"local": {"queries": 3}, "203.0.113.9": {"queries": 5}})
+            panel.record(path, {"local": {"stats": {"queries": 3}},
+                               "203.0.113.9": {"stats": {"queries": 5}}})
             body = panel.render(path, ["a log line\n"], "resolve.example.com").decode()
         self.assertIn("local", body)
         self.assertIn("203.0.113.9", body)
@@ -90,6 +91,47 @@ class Render(unittest.TestCase):
     def test_no_client_data_leaks_through_escaping(self):
         body = panel.render("/does/not/exist", ["<script>alert(1)</script>\n"], "x").decode()
         self.assertNotIn("<script>", body)
+
+    def test_auto_refreshes_with_no_javascript(self):
+        body = panel.render("/does/not/exist", [], "x").decode()
+        self.assertIn(f'<meta http-equiv="refresh" content="{panel.REFRESH_SECONDS}">', body)
+        self.assertNotIn("<script", body)
+
+    def test_shows_each_nodes_blocklist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"blocklist": {"urls": ["u1", "u2"], "domains": 846641,
+                                                     "weight": 634980, "failed": 1,
+                                                     "updated": __import__("time").time()}}})
+            body = panel.render(path, [], "x").decode()
+        self.assertIn("846641", body)
+        self.assertIn("634980", body)
+        self.assertIn("<td>2</td>", body)  # two sources
+
+    def test_settings_mismatch_is_marked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"settings": {"stats_interval": 300, "max_qps": 50}},
+                               "b": {"settings": {"stats_interval": 60, "max_qps": 50}}})
+            body = panel.render(path, [], "x").decode()
+        self.assertIn("stats_interval (differs)", body)
+        self.assertNotIn("max_qps (differs)", body)
+
+    def test_shows_each_nodes_system_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"system": {"load1": 0.42, "mem_used_mib": 500,
+                                                 "mem_total_mib": 900}}})
+            body = panel.render(path, [], "x").decode()
+        self.assertIn("0.42", body)
+        self.assertIn("500/900 MiB", body)
+
+    def test_settings_table_omitted_fields_show_as_dash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/panel.db"
+            panel.record(path, {"a": {"settings": {"update_day": None}}})
+            body = panel.render(path, [], "x").decode()
+        self.assertIn("<td>-</td>", body)
 
 
 if __name__ == "__main__":

@@ -98,6 +98,17 @@ def read_meta(directory):
         return {}
 
 
+def summary(directory):
+    """A small, shareable snapshot of the built list: counts and sources, no content."""
+    meta = read_meta(directory)
+    try:
+        updated = os.path.getmtime(os.path.join(directory, "meta.json"))
+    except OSError:
+        updated = None
+    return {"urls": meta.get("urls", []), "domains": meta.get("domains"),
+            "weight": meta.get("count"), "failed": meta.get("failed", 0), "updated": updated}
+
+
 def file_digest(path):
     try:
         with open(path, "rb") as handle:

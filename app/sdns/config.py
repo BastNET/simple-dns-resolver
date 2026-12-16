@@ -42,6 +42,23 @@ class Config:
     panel_allow_hosts: tuple = ()
 
 
+def shareable(config):
+    """This node's settings worth comparing against its peers': no secrets."""
+    def cidrs(v4, v6, hosts):
+        return sorted(v4) + sorted(v6) + sorted(f"{name}/{prefix}" for name, prefix in hosts)
+    return {
+        "allow": cidrs(config.allow_v4, config.allow_v6, config.allow_hosts),
+        "panel_allow": cidrs(config.panel_allow_v4, config.panel_allow_v6,
+                             config.panel_allow_hosts),
+        "blocklist_urls": sorted(config.blocklist_urls),
+        "blocklist_interval": config.blocklist_interval,
+        "stats_interval": config.stats_interval,
+        "update_day": config.update_day,
+        "acme_server": config.acme_server,
+        "max_qps": config.max_qps,
+    }
+
+
 def parse_allow(value):
     """The ALLOW list: IPv4 and IPv6 addresses or CIDRs, and (dynamic) DNS names.
 
